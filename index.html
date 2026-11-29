@@ -249,6 +249,34 @@ const out=[];let pv=0,vv=0,day=-1;
 bars.forEach((b,i)=>{const d=Math.floor(b.t/86400000);if(d!==day){day=d;pv=0;vv=0}
  const tp=(b.h+b.l+b.c)/3;pv+=tp*b.v;vv+=b.v;out.push(vv?pv/vv:null)});
 ctx.plot(out,'#ff9800',1.5);`},
+ {id:'ob',name:'Order Block (صناديق)',builtin:true,on:false,params:{lookback:10,minVol:1.5,maxBoxes:8},code:`
+// Order Block: آخر شمعة عكسية قبل حركة قوية (Smart Money)
+const n=bars.length,va=ta.sma(bars.map(b=>b.v),20),at=ta.atr(bars,14);
+const LB=Math.max(3,+params.lookback||10),MV=+params.minVol||1.5,MAX=+params.maxBoxes||8;
+const boxes=[];
+for(let i=LB;i<n-2;i++){
+  const b=bars[i];if(!va[i]||b.v<va[i]*MV)continue;
+  // حركة صاعدة قوية بعد شمعة هبوطية = Bullish OB
+  let bullMove=0;for(let k=i+1;k<Math.min(i+LB,n);k++)bullMove=Math.max(bullMove,(bars[k].h-b.l)/(at[i]||1));
+  if(b.c<b.o&&bullMove>1.5){boxes.push({i,hi:b.o,lo:b.l,bull:true,str:Math.min(bullMove/3,1)});continue}
+  // حركة هابطة قوية بعد شمعة صاعدة = Bearish OB
+  let bearMove=0;for(let k=i+1;k<Math.min(i+LB,n);k++)bearMove=Math.max(bearMove,(b.h-bars[k].l)/(at[i]||1));
+  if(b.c>b.o&&bearMove>1.5)boxes.push({i,hi:b.h,lo:b.c,bull:false,str:Math.min(bearMove/3,1)})
+}
+// أحدث MAX صندوق فقط
+const last=boxes.slice(-MAX);
+const cur=bars[n-1].c;
+for(const bx of last){
+  const a=(0.15+bx.str*0.25).toFixed(2);
+  const col=bx.bull?'rgba(38,166,154,'+a+')':'rgba(239,83,80,'+a+')';
+  const lbl=(bx.bull?'🟢 OB Bull':'🔴 OB Bear');
+  const end=n+4;
+  ctx.box(bx.i,bx.hi,end,bx.lo,col);
+  ctx.label(bx.i,bx.bull?bx.lo:bx.hi,lbl,bx.bull?'#26a69a':'#ef5350',bx.bull?'down':'up');
+  // خط منتصف الصندوق
+  const mid=(bx.hi+bx.lo)/2;
+  ctx.line(bx.i,mid,end,mid,bx.bull?'rgba(38,166,154,0.5)':'rgba(239,83,80,0.5)',true)
+}`},
  {id:'abs',name:'امتصاص (Absorption) + إشارات',builtin:true,on:true,params:{volX:1.8,wick:0.35,rr:1.5},code:`
 // كرة عند القمة = مشترون محاصرون (بيع) | كرة عند القاع = بائعون محاصرون (شراء)
 const n=bars.length,va=ta.sma(bars.map(b=>b.v),20),at=ta.atr(bars,14);
@@ -444,7 +472,7 @@ function connect(){
   ws.onopen=()=>{
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'trades',coin:S.sym.coin}}));
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'l2Book',coin:S.sym.coin}}));
-    setStatus('live','مباشر · Hyperliquid v26');lastMsg=Date.now();
+    setStatus('live','مباشر · Hyperliquid v27');lastMsg=Date.now();
     clearInterval(pingT);pingT=setInterval(()=>{try{ws.send(JSON.stringify({method:'ping'}))}catch(e){}},25000);
     gotTimer=setTimeout(()=>{if(tok===S.tok&&!S.gotData)startDemo(true)},9000);
   };
