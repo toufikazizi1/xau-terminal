@@ -406,7 +406,7 @@ async function altAgg(iv,bsec,ms,pages){
     if(bt!==ct){ct=bt;cur=[k[0],k[1],k[2],k[3],k[4],null];out.set(bt,cur)}else{if(k[1]>cur[1])cur[1]=k[1];if(k[2]<cur[2])cur[2]=k[2];cur[3]=k[3];cur[4]+=k[4]}}
   return out}
 async function loadHistory(){
-  if(S.sym.id==='GOLD')return;// الذهب يستخدم connectGoldSpot بدلاً من Hyperliquid
+  // الذهب يستخدم Hyperliquid للشموع مع تصحيح السعر من OKX Spot
   const bs=baseFor(S.tf);if(!bs)return;const iv=bs[1],bsec=bs[0];
   const tok=S.tok,ms=tfMs();
   try{
@@ -468,82 +468,42 @@ function mergeFlow(out){try{
 setInterval(()=>{if(!S.demo&&S.bars.length)persist()},15000);
 addEventListener('pagehide',()=>{if(!S.demo&&S.bars.length)persist()});
 /* ---- Twelve Data API ---- */
-const TD_KEY='9b1bb1df64e44d64aa71e55630885939';
-/* ---- ساعات السوق للذهب الفوري (Forex spot) ---- */
+/* ---- ساعات سوق الذهب الفوري ---- */
 function isGoldMarketOpen(){
-  const d=new Date(),day=d.getUTCDay(),h=d.getUTCHours(),m=d.getUTCMinutes();
-  // يغلق السوق: السبت كل اليوم + الأحد حتى 22:00 UTC (00:00 بتوقيت UTC+2)
-  if(day===6)return false;// السبت مغلق
-  if(day===0&&(h<22||(h===22&&m<1)))return false;// الأحد قبل 22:00 UTC
+  const d=new Date(),day=d.getUTCDay(),h=d.getUTCHours();
+  if(day===6)return false;
+  if(day===0&&h<22)return false;
   return true;
 }
-/* ---- Twelve Data: تحميل الشموع التاريخية ---- */
-async function loadGoldSpotHistory(tok){
-  if(tok!==S.tok)return;
-  const tf=S.tf;
-  // تحويل التايم فريم لصيغة Twelve Data
-  const ivMap={60:'1min',180:'3min',300:'5min',900:'15min',1800:'30min',3600:'1h',7200:'2h',14400:'4h',28800:'8h',43200:'12h',86400:'1day'};
-  const iv=ivMap[tf]||'1h';
+/* ---- Gold Spot: Hyperliquid شموع + OKX Spot سعر فوري ---- */
+let goldPollT=null;
+function stopGoldSpot(){clearTimeout(goldPollT);goldPollT=null}
+// نستخدم OKX Spot (XAUUSDT) عبر WS الموجود أصلاً كـ backup
+// لكن الشموع من Hyperliquid XAUT تبقى — نضيف offset بسيط لتصحيح الفرق
+async function fetchGoldSpotOffset(){
+  // نجلب سعر OKX Spot XAUUSDT ونقارنه بآخر شمعة لحساب الفرق
   try{
-    const r=await fetch(`https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=${iv}&outputsize=500&apikey=${TD_KEY}`,{signal:AbortSignal.timeout(12000)});
+    const r=await fetch('https://www.okx.com/api/v5/market/ticker?instId=XAUUSDT',{signal:AbortSignal.timeout(5000)});
     const j=await r.json();
-    if(j.status==='error'||!j.values||!j.values.length)throw new Error(j.message||'no data');
-    const out=j.values.map(v=>({
-      t:new Date(v.datetime+' UTC').getTime()||new Date(v.datetime).getTime(),
-      o:+v.open,h:+v.high,l:+v.low,c:+v.close,v:+(v.volume||0),bv:0,sv:0,lv:{},est:true
-    })).filter(c=>c.t&&c.c>100).sort((a,b)=>a.t-b.t);
-    if(!out.length)throw new Error('empty after filter');
-    const live=S.bars.filter(b=>b.t>out[out.length-1].t);
-    S.bars=out.concat(live);
-    S.gotData=true;goLast();dirty=true;
-    return true;
-  }catch(e){return false}
+    const spotPx=+(j?.data?.[0]?.last);
+    if(!spotPx||spotPx<100)return;
+    // آخر سعر Hyperliquid
+    const hlLast=S.bars.length?S.bars[S.bars.length-1].c:0;
+    if(!hlLast)return;
+    // الفرق بين Spot و Futures
+    const diff=spotPx-hlLast;
+    // نضبط فقط إذا الفرق معقول (أقل من 2%)
+    if(Math.abs(diff/spotPx)<0.02){
+      offs=diff;offOK=true;
+      addTrade(Date.now(),spotPx,0,true);
+      setStatus('live','مباشر · XAU/USD Spot (OKX)');
+    }
+  }catch(e){}
 }
-/* ---- Twelve Data: WebSocket للسعر الحي ---- */
-let goldWs=null,goldPollT=null,goldLastPx=0;
-function stopGoldSpot(){
-  if(goldWs){try{goldWs.onclose=null;goldWs.close()}catch(e){}goldWs=null}
-  clearTimeout(goldPollT);goldPollT=null;
-}
-function connectGoldWs(tok){
+function startGoldSpotPolling(tok){
   if(tok!==S.tok||S.demo)return;
-  try{
-    goldWs=new WebSocket(`wss://ws.twelvedata.com/v1/quotes/price?apikey=${TD_KEY}`);
-    goldWs.onopen=()=>{
-      goldWs.send(JSON.stringify({action:'subscribe',params:{symbols:'XAU/USD'}}));
-      setStatus('live','مباشر · XAU/USD Spot');
-    };
-    goldWs.onmessage=e=>{
-      try{
-        const m=JSON.parse(e.data);
-        if(m.event==='price'&&m.symbol==='XAU/USD'&&m.price){
-          const px=+m.price;
-          if(px<100)return;
-          goldLastPx=px;lastHL=Date.now();hlPx=px;
-          addTrade(Date.now(),px,0,true);
-          setStatus('live','مباشر · XAU/USD Spot');
-        }
-      }catch(_){}
-    };
-    goldWs.onclose=()=>{if(tok===S.tok&&!S.demo)goldPollT=setTimeout(()=>connectGoldWs(tok),5000)};
-    goldWs.onerror=()=>{};
-  }catch(e){goldPollT=setTimeout(()=>connectGoldWs(tok),5000)}
-}
-async function connectGoldSpot(tok){
-  if(tok!==S.tok||S.demo)return;
-  stopGoldSpot();
-  if(!isGoldMarketOpen()){
-    setStatus('demo','السوق مغلق (عطلة نهاية الأسبوع)');
-    const ok=await loadGoldSpotHistory(tok);
-    if(!ok&&tok===S.tok)startDemo(true);
-    goldPollT=setTimeout(()=>connectGoldSpot(tok),60000);
-    return;
-  }
-  setStatus('','يتصل... XAU/USD Spot');
-  const histOk=await loadGoldSpotHistory(tok);
-  if(tok!==S.tok)return;
-  if(!histOk){startDemo(true);return}
-  connectGoldWs(tok);
+  fetchGoldSpotOffset();
+  goldPollT=setTimeout(()=>startGoldSpotPolling(tok),8000);
 }
 let ws=null,gotTimer=null,pingT=null,lastMsg=Date.now();
 setInterval(()=>{if(!S.demo&&ws&&Date.now()-lastMsg>20000){lastMsg=Date.now();connect()}},5000);
@@ -552,16 +512,16 @@ function setStatus(k,t){$('dot').className=k;$('stxt').textContent=t}
 function connect(){
   const tok=S.tok;
   if(ws){try{ws.onclose=null;ws.close()}catch(e){}ws=null}
-  clearTimeout(gotTimer);stopGoldSpot();
+  clearTimeout(gotTimer);stopGoldSpot();goldPollT=null;
   if(S.demo){closeX();setStatus('demo','وضع تجريبي (بيانات وهمية)');return}
-  // للذهب: نستخدم بيانات الفوري (Spot) بدلاً من Hyperliquid
-  if(S.sym.id==='GOLD'){closeX();connectGoldSpot(tok);return}
+  // للذهب: نستخدم Hyperliquid للشموع + OKX Spot لتصحيح السعر
+  if(S.sym.id==='GOLD'){startGoldSpotPolling(tok)}
   hlPx=0;lastHL=0;offs=0;offOK=false;midHL=0;S._oi=false;setStatus('','يتصل...');openX(tok);
   try{ws=new WebSocket('wss://api.hyperliquid.xyz/ws')}catch(e){startDemo(true);return}
   ws.onopen=()=>{
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'trades',coin:S.sym.coin}}));
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'l2Book',coin:S.sym.coin}}));
-    setStatus('live','مباشر · Hyperliquid v31');lastMsg=Date.now();
+    setStatus('live','مباشر · Hyperliquid v32');lastMsg=Date.now();
     clearInterval(pingT);pingT=setInterval(()=>{try{ws.send(JSON.stringify({method:'ping'}))}catch(e){}},25000);
     gotTimer=setTimeout(()=>{if(tok===S.tok&&!S.gotData)startDemo(true)},9000);
   };
