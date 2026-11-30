@@ -111,6 +111,9 @@ textarea{width:100%;height:260px;background:#0a0a0c;color:#d1d4dc;border:1px sol
 .wr .p{text-align:left;direction:ltr}.wr .p b{font-size:16px;display:block}
 .up{color:var(--up)}.dn{color:var(--dn)}
 html.wide #sheet{left:50%;right:auto;width:560px;transform:translateX(-50%);animation:none;border-radius:18px}
+#zoomBtns{position:absolute;bottom:14px;right:88px;display:flex;flex-direction:column;gap:4px;z-index:3}
+#zoomBtns button{width:34px;height:34px;border-radius:8px;border:1px solid var(--bd);background:var(--pn);color:var(--tx);font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;opacity:.75}
+#zoomBtns button:hover{opacity:1;background:var(--pn2)}
 </style>
 </head>
 <body>
@@ -127,6 +130,11 @@ html.wide #sheet{left:50%;right:auto;width:560px;transform:translateX(-50%);anim
       <button id="legTgl">⌄</button>
     </div>
     <div id="toolPill"></div>
+    <div id="zoomBtns">
+      <button id="zIn" title="تكبير">+</button>
+      <button id="zOut" title="تصغير">−</button>
+      <button id="zReset" title="إعادة ضبط">⊡</button>
+    </div>
 <div id="toast"></div>
    </div>
    <div id="ctb">
@@ -472,7 +480,7 @@ function connect(){
   ws.onopen=()=>{
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'trades',coin:S.sym.coin}}));
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'l2Book',coin:S.sym.coin}}));
-    setStatus('live','مباشر · Hyperliquid v27');lastMsg=Date.now();
+    setStatus('live','مباشر · Hyperliquid v28');lastMsg=Date.now();
     clearInterval(pingT);pingT=setInterval(()=>{try{ws.send(JSON.stringify({method:'ping'}))}catch(e){}},25000);
     gotTimer=setTimeout(()=>{if(tok===S.tok&&!S.gotData)startDemo(true)},9000);
   };
@@ -1245,6 +1253,10 @@ function buildUI(){
   $('tbUndo').onclick=()=>{for(let i=S.drawings.length-1;i>=0;i--)if(S.drawings[i].sym===S.sym.id){S.drawings.splice(i,1);save();dirty=true;break}};
   $('tbMore').onclick=sheetMore;$('tbMenu').onclick=sheetMenu;$('tbInd').onclick=sheetInd;$('tbDraw').onclick=sheetDraw;
   $('tfChip').onclick=sheetTF;$('symChip2').onclick=sheetSym;$('symChip').onclick=sheetSym;
+  // أزرار الزووم
+  $('zIn').onclick=()=>{const cx=plotW/2;const iAt=iOfX(cx);S.barW=Math.min(140,S.barW*1.25);S.right=iAt+(plotW-cx)/S.barW;dirty=true};
+  $('zOut').onclick=()=>{const cx=plotW/2;const iAt=iOfX(cx);S.barW=Math.max(1.5,S.barW*0.8);S.right=iAt+(plotW-cx)/S.barW;dirty=true};
+  $('zReset').onclick=()=>{S.barW=9;S.yZoom=1;S.yOff=0;goLast();dirty=true};
   const nb=document.querySelectorAll('#nav button');
   const nv=[['list','قائمة المراقبة'],['candles','رسوم بيانية'],['ind','المؤشرات'],['burger','القائمة']];
   nb.forEach((b,i)=>{b.innerHTML=svg(nv[i][0])+'<span>'+nv[i][1]+'</span>';b.onclick=()=>showView(b.dataset.v)});
