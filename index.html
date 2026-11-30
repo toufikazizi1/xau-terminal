@@ -406,6 +406,7 @@ async function altAgg(iv,bsec,ms,pages){
     if(bt!==ct){ct=bt;cur=[k[0],k[1],k[2],k[3],k[4],null];out.set(bt,cur)}else{if(k[1]>cur[1])cur[1]=k[1];if(k[2]<cur[2])cur[2]=k[2];cur[3]=k[3];cur[4]+=k[4]}}
   return out}
 async function loadHistory(){
+  if(S.sym.id==='GOLD')return;// الذهب يستخدم connectGoldSpot بدلاً من Hyperliquid
   const bs=baseFor(S.tf);if(!bs)return;const iv=bs[1],bsec=bs[0];
   const tok=S.tok,ms=tfMs();
   try{
@@ -466,6 +467,141 @@ function mergeFlow(out){try{
  }catch(e){}}
 setInterval(()=>{if(!S.demo&&S.bars.length)persist()},15000);
 addEventListener('pagehide',()=>{if(!S.demo&&S.bars.length)persist()});
+/* ---- ساعات السوق للذهب الفوري (Forex spot) ---- */
+function isGoldMarketOpen(){
+  const d=new Date(),day=d.getUTCDay(),h=d.getUTCHours(),m=d.getUTCMinutes();
+  // يغلق السوق: السبت كل اليوم + الأحد حتى 22:00 UTC (00:00 بتوقيت UTC+2)
+  if(day===6)return false;// السبت مغلق
+  if(day===0&&(h<22||(h===22&&m<1)))return false;// الأحد قبل 22:00 UTC
+  return true;
+}
+/* ---- تحميل بيانات XAU/USD الفوري (Stooq CSV) ---- */
+async function loadGoldSpotHistory(tok){
+  if(tok!==S.tok)return;
+  // Stooq يقدم بيانات تاريخية مجانية OHLC للذهب الفوري (xauusd)
+  // بيانات يومية كاحتياطي إذا فشل
+  const tf=S.tf,ms=tf*1000;
+  // نجرب Yahoo Finance (قد يعمل من المتصفح)
+  const sources=[
+    async()=>{
+      // Yahoo Finance (قد يحتاج CORS proxy لكن غالباً يعمل من المتصفح مباشرة)
+      const r=await fetch('https://query1.finance.yahoo.com/v8/finance/chart/XAUUSD=X?interval=1h&range=10d',{signal:AbortSignal.timeout(8000)});
+      const j=await r.json();
+      const ts=j?.chart?.result?.[0]?.timestamp;
+      const q=j?.chart?.result?.[0]?.indicators?.quote?.[0];
+      if(!ts||!q)throw new Error('no data');
+      const out=[];
+      for(let i=0;i<ts.length;i++){
+        if(!q.close[i])continue;
+        out.push({t:ts[i]*1000,o:q.open[i],h:q.high[i],l:q.low[i],c:q.close[i],v:q.volume[i]||0,bv:0,sv:0,lv:{},est:true});
+      }
+      return out;
+    },
+    async()=>{
+      // بديل: Stooq CSV (يومي)
+      const r=await fetch('https://stooq.com/q/d/l/?s=xauusd&i=d',{signal:AbortSignal.timeout(8000)});
+      const txt=await r.text();
+      const lines=txt.trim().split('\n').slice(1);// تخطي الرأس
+      const out=[];
+      for(const line of lines){
+        const p=line.split(',');
+        if(p.length<5)continue;
+        const t=new Date(p[0]).getTime();
+        if(!t||isNaN(t))continue;
+        out.push({t,o:+p[1],h:+p[2],l:+p[3],c:+p[4],v:+(p[5]||0),bv:0,sv:0,lv:{},est:true});
+      }
+      return out.sort((a,b)=>a.t-b.t);
+    }
+  ];
+  for(const src of sources){
+    try{
+      const raw=await src();
+      if(tok!==S.tok)return;
+      if(!raw||!raw.length)continue;
+      // تجميع حسب التايم فريم المختار
+      let out=raw;
+      if(tf>3600){// تجميع للتايم فريم الأكبر
+        const agg=new Map();
+        for(const c of raw){
+          const bt=Math.floor(c.t/ms)*ms;
+          const ex=agg.get(bt);
+          if(!ex)agg.set(bt,{...c,t:bt});
+          else{if(c.h>ex.h)ex.h=c.h;if(c.l<ex.l)ex.l=c.l;ex.c=c.c;ex.v+=c.v}
+        }
+        out=[...agg.values()].sort((a,b)=>a.t-b.t);
+      }
+      // استبعاد الشموع الفارغة (وقت السوق المغلق)
+      out=out.filter(c=>c.o>0&&c.h>0&&c.l>0&&c.c>0);
+      if(!out.length)continue;
+      const live=S.bars.filter(b=>b.t>out[out.length-1].t);
+      S.bars=out.concat(live);
+      S.gotData=true;goLast();dirty=true;
+      return true;
+    }catch(e){/* نجرب المصدر التالي */}
+  }
+  return false;
+}
+/* ---- polling السعر الحي للذهب الفوري ---- */
+let goldPollT=null,goldLastPx=0;
+async function pollGoldPrice(tok){
+  if(tok!==S.tok||S.demo)return;
+  if(!isGoldMarketOpen()){
+    setStatus('demo','السوق مغلق (عطلة نهاية الأسبوع)');
+    goldPollT=setTimeout(()=>pollGoldPrice(tok),60000);return;
+  }
+  const sources=[
+    async()=>{
+      const r=await fetch('https://query1.finance.yahoo.com/v8/finance/chart/XAUUSD=X?interval=1m&range=1d',{signal:AbortSignal.timeout(6000)});
+      const j=await r.json();
+      const ts=j?.chart?.result?.[0]?.timestamp;
+      const q=j?.chart?.result?.[0]?.indicators?.quote?.[0];
+      if(!ts||!q)throw new Error('no data');
+      const i=ts.length-1;
+      return {px:q.close[i]||q.open[i],t:ts[i]*1000};
+    },
+    async()=>{
+      // metals.live (مجاني بدون مفتاح)
+      const r=await fetch('https://metals.live/api/spot/xau',{signal:AbortSignal.timeout(5000)});
+      const j=await r.json();
+      const px=j?.price||j?.ask||j?.bid;
+      if(!px)throw new Error('no price');
+      return {px:+px,t:Date.now()};
+    }
+  ];
+  let got=false;
+  for(const src of sources){
+    try{
+      const {px,t}=await src();
+      if(tok!==S.tok||!px||px<100)continue;
+      goldLastPx=px;lastHL=Date.now();hlPx=px;
+      addTrade(t,px,0,true);
+      setStatus('live','مباشر · XAU/USD Spot');
+      got=true;break;
+    }catch(e){}
+  }
+  if(!got&&goldLastPx){// استخدام آخر سعر إذا فشل الطلب
+    addTrade(Date.now(),goldLastPx,0,true);
+  }
+  if(tok===S.tok&&!S.demo)goldPollT=setTimeout(()=>pollGoldPrice(tok),5000);
+}
+function stopGoldSpot(){clearTimeout(goldPollT);goldPollT=null}
+async function connectGoldSpot(tok){
+  if(tok!==S.tok||S.demo)return;
+  stopGoldSpot();
+  if(!isGoldMarketOpen()){
+    setStatus('demo','السوق مغلق (عطلة نهاية الأسبوع)');
+    // نحمّل البيانات التاريخية على الأقل
+    const ok=await loadGoldSpotHistory(tok);
+    if(!ok&&tok===S.tok)startDemo(true);
+    goldPollT=setTimeout(()=>connectGoldSpot(tok),60000);
+    return;
+  }
+  setStatus('','يتصل... XAU/USD Spot');
+  const histOk=await loadGoldSpotHistory(tok);
+  if(tok!==S.tok)return;
+  if(!histOk){startDemo(true);return}
+  pollGoldPrice(tok);
+}
 let ws=null,gotTimer=null,pingT=null,lastMsg=Date.now();
 setInterval(()=>{if(!S.demo&&ws&&Date.now()-lastMsg>20000){lastMsg=Date.now();connect()}},5000);
 setInterval(()=>{if(!S.demo&&S.bars.length){const n0=S.bars.length,wasEnd=S.right>=n0-1+2;fillTo(Date.now(),S.bars[n0-1].c);if(wasEnd&&S.bars.length>n0)S.right+=S.bars.length-n0;dirty=true}},1000);
@@ -473,14 +609,16 @@ function setStatus(k,t){$('dot').className=k;$('stxt').textContent=t}
 function connect(){
   const tok=S.tok;
   if(ws){try{ws.onclose=null;ws.close()}catch(e){}ws=null}
-  clearTimeout(gotTimer);
+  clearTimeout(gotTimer);stopGoldSpot();
   if(S.demo){closeX();setStatus('demo','وضع تجريبي (بيانات وهمية)');return}
+  // للذهب: نستخدم بيانات الفوري (Spot) بدلاً من Hyperliquid
+  if(S.sym.id==='GOLD'){closeX();connectGoldSpot(tok);return}
   hlPx=0;lastHL=0;offs=0;offOK=false;midHL=0;S._oi=false;setStatus('','يتصل...');openX(tok);
   try{ws=new WebSocket('wss://api.hyperliquid.xyz/ws')}catch(e){startDemo(true);return}
   ws.onopen=()=>{
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'trades',coin:S.sym.coin}}));
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'l2Book',coin:S.sym.coin}}));
-    setStatus('live','مباشر · Hyperliquid v28');lastMsg=Date.now();
+    setStatus('live','مباشر · Hyperliquid v29');lastMsg=Date.now();
     clearInterval(pingT);pingT=setInterval(()=>{try{ws.send(JSON.stringify({method:'ping'}))}catch(e){}},25000);
     gotTimer=setTimeout(()=>{if(tok===S.tok&&!S.gotData)startDemo(true)},9000);
   };
