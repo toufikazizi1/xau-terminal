@@ -212,7 +212,7 @@ const S={
   barW:9,right:0,yZoom:1,cross:null,
   sh:{vol:true,delta:false,prof:true,hvn:true,heat:true,bigt:true},
   inds:[],objs:[],drawings:[],tool:'cross',pend:null,
-  gotData:false,tok:0,sizeEma:0
+  gotData:false,tok:0,sizeEma:0,smcOn:true
 };
 function save(){try{localStorage.setItem('xt1',JSON.stringify({sym:S.sym.id,tf:S.tf,ct:S.ct,sh:S.sh,inds:S.inds.map(i=>({id:i.id,code:(i.builtin&&!i.edited)?null:i.code,edited:i.edited||false,name:i.name,params:i.params,on:i.on,builtin:i.builtin})),dr:S.drawings,cfg:S.cfg,hid:S.hid}))}catch(e){}}
 const CFG0={vol:{ma:20},prof:{w:90,va:70},hvn:{n:3,th:1.4},heat:{op:1},bigt:{k:7,max:22},delta:{}};
@@ -679,6 +679,7 @@ function draw(){
     if(S.sh.hvn||S.sh.prof)drawProfile();
     drawSeries();
     drawObjs();
+    drawSMC();
     drawUser();
   }
   cx.restore();
@@ -850,6 +851,305 @@ function drawObjs(){
     ty+=t.rows.length*rh+10;
   }
 }
+/* ================= مؤشر SMC الذكي ================= */
+let smcCache={key:'',fvg:[],ob:[],bos:[],liq:[]};
+function calcSMC(B){
+  const key=B.length+'|'+S.sym.id+'|'+S.tf;
+  if(smcCache.key===key)return smcCache;
+  const fvg=[],ob=[],bos=[],liq=[];
+  const n=B.length;
+  /* ---- FVG (فجوة السعر العادلة) ---- */
+  for(let i=1;i<n-1;i++){
+    const prev=B[i-1],cur=B[i],next=B[i+1];
+    // صاعدة: low[i+1] > high[i-1]
+    if(next.l>prev.h){fvg.push({bull:true,top:next.l,bot:prev.h,t:cur.t,filled:false})}
+    // هابطة: high[i+1] < low[i-1]
+    if(next.h<prev.l){fvg.push({bull:false,top:prev.l,bot:next.h,t:cur.t,filled:false})}
+  }
+  // تحقق إذا تم ملء الفجوة
+  for(const g of fvg){
+    for(let j=0;j<n;j++){
+      if(B[j].t<=g.t)continue;
+      if(g.bull&&B[j].l<=g.bot){g.filled=true;break}
+      if(!g.bull&&B[j].h>=g.top){g.filled=true;break}
+    }
+  }
+  /* ---- سحب السيولة (Liquidity Sweep) ---- */
+  const swing=Math.max(5,Math.round(n*0.03));
+  for(let i=swing;i<n-swing;i++){
+    let isH=true,isL=true;
+    for(let j=i-swing;j<=i+swing;j++){if(j===i)continue;if(B[j].h>=B[i].h)isH=false;if(B[j].l<=B[i].l)isL=false}
+    if(isH){
+      // هل انكسرت بعد ذلك؟
+      for(let j=i+1;j<n;j++){
+        if(B[j].h>B[i].h&&B[j].c<B[i].h){liq.push({bull:false,p:B[i].h,t:B[j].t,swept:true});break}
+      }
+    }
+    if(isL){
+      for(let j=i+1;j<n;j++){
+        if(B[j].l<B[i].l&&B[j].c>B[i].l){liq.push({bull:true,p:B[i].l,t:B[j].t,swept:true});break}
+      }
+    }
+  }
+  /* ---- كسر الهيكل BOS ---- */
+  let lastH=B[0].h,lastL=B[0].l,trend=0;
+  for(let i=1;i<n;i++){
+    const b=B[i];
+    if(b.h>lastH){
+      if(trend===-1){bos.push({bull:true,p:lastH,t:b.t})}
+      trend=1;lastH=b.h;
+    }
+    if(b.l<lastL){
+      if(trend===1){bos.push({bull:false,p:lastL,t:b.t})}
+      trend=-1;lastL=b.l;
+    }
+  }
+  /* ---- الأوردر بلوك (Order Block) ---- */
+  for(let i=1;i<n-2;i++){
+    const b=B[i],next=B[i+1],next2=B[i+2];
+    // صاعد: شمعة حمراء يليها رفع قوي
+    if(b.c<b.o&&next.c>next.o&&next2.c>next2.o&&next2.h>b.h*1.001){
+      ob.push({bull:true,top:b.h,bot:b.l,t:b.t,fresh:!bos.some(x=>x.t>b.t&&x.bull)});
+    }
+    // هابط: شمعة خضراء يليها هبوط قوي
+    if(b.c>b.o&&next.c<next.o&&next2.c<next2.o&&next2.l<b.l*0.999){
+      ob.push({bull:false,top:b.h,bot:b.l,t:b.t,fresh:!bos.some(x=>x.t>b.t&&!x.bull)});
+    }
+  }
+  smcCache={key,fvg:fvg.slice(-40),ob:ob.slice(-20),bos:bos.slice(-30),liq:liq.slice(-20)};
+  return smcCache;
+}
+function drawSMC(){
+  const B=S.bars;if(B.length<10)return;
+  const ms=tfMs(),t0=B[0].t;
+  const X=t=>xOf((t-t0)/ms);
+  const {fvg,ob,bos,liq}=calcSMC(B);
+  cx.save();cx.font='bold 11px sans-serif';cx.textBaseline='middle';
+  /* FVG */
+  for(const g of fvg){
+    if(g.filled)continue;
+    const x=X(g.t);if(x<-S.barW||x>plotW+200)continue;
+    const y1=yOf(g.top),y2=yOf(g.bot),h=Math.abs(y2-y1);
+    cx.fillStyle=g.bull?'rgba(38,166,154,0.13)':'rgba(239,83,80,0.13)';
+    cx.fillRect(x,Math.min(y1,y2),plotW-x,Math.max(2,h));
+    cx.strokeStyle=g.bull?'rgba(38,166,154,0.5)':'rgba(239,83,80,0.5)';
+    cx.lineWidth=1;cx.setLineDash([3,3]);
+    cx.strokeRect(x,Math.min(y1,y2),plotW-x,Math.max(2,h));
+    cx.setLineDash([]);
+    cx.fillStyle=g.bull?'#80cbc4':'#ef9a9a';
+    cx.textAlign='left';cx.fillText('فجوة',x+4,(Math.min(y1,y2)+Math.max(y1,y2))/2);
+  }
+  /* أوردر بلوك */
+  for(const o of ob){
+    const x=X(o.t);if(x<-S.barW*4||x>plotW+100)continue;
+    const y1=yOf(o.top),y2=yOf(o.bot),h=Math.abs(y2-y1);
+    cx.fillStyle=o.bull?'rgba(41,98,255,0.15)':'rgba(156,39,176,0.15)';
+    cx.fillRect(x,Math.min(y1,y2),plotW-x,Math.max(2,h));
+    cx.strokeStyle=o.bull?'rgba(100,141,255,0.6)':'rgba(206,100,255,0.6)';
+    cx.lineWidth=1;cx.strokeRect(x,Math.min(y1,y2),plotW-x,Math.max(2,h));
+    cx.fillStyle=o.bull?'#82b1ff':'#e040fb';
+    cx.textAlign='left';cx.fillText('أوردر بلوك'+(o.fresh?' ✦':''),x+4,(Math.min(y1,y2)+Math.max(y1,y2))/2);
+  }
+  /* كسر الهيكل BOS */
+  const bosVis=bos.slice(-8);
+  for(const s of bosVis){
+    const x=X(s.t);if(x<0||x>plotW)continue;
+    const y=yOf(s.p);
+    cx.strokeStyle=s.bull?'#26a69a':'#ef5350';
+    cx.lineWidth=1.5;cx.setLineDash([5,3]);
+    cx.beginPath();cx.moveTo(0,y);cx.lineTo(x,y);cx.stroke();
+    cx.setLineDash([]);
+    // تسمية
+    const lbl='كسر هيكل '+(s.bull?'↑':'↓');
+    const tw=cx.measureText(lbl).width+10;
+    cx.fillStyle=s.bull?'rgba(38,166,154,0.85)':'rgba(239,83,80,0.85)';
+    cx.fillRect(x-tw-2,y-10,tw,20);
+    cx.fillStyle='#fff';cx.textAlign='right';cx.fillText(lbl,x-4,y);
+  }
+  /* سحب السيولة */
+  for(const l of liq){
+    const x=X(l.t);if(x<0||x>plotW)continue;
+    const y=yOf(l.p);
+    cx.strokeStyle=l.bull?'#ffd54f':'#ff7043';
+    cx.lineWidth=1.5;
+    cx.beginPath();cx.moveTo(x-6,y);cx.lineTo(x+6,y);cx.stroke();
+    // دائرة صغيرة
+    cx.beginPath();cx.arc(x,y,4,0,7);
+    cx.fillStyle=l.bull?'rgba(255,213,79,0.4)':'rgba(255,112,67,0.4)';cx.fill();
+    cx.strokeStyle=l.bull?'#ffd54f':'#ff7043';cx.lineWidth=1.5;cx.stroke();
+    cx.fillStyle=l.bull?'#ffd54f':'#ff7043';
+    cx.textAlign='left';cx.fillText('سحب سيولة',x+10,y);
+  }
+  cx.restore();
+}
+/* كلّ مرة تتغير الشموع، أعد الحساب */
+const _origReset=reset;
+let smcDirtyFlag=true;
+function invalidateSMC(){smcCache.key=''}
+
+/* ================= مؤشر SMC الذكي ================= */
+let smcCache={sym:'',tf:0,len:0,fvg:[],ob:[],liq:[],bos:[]};
+function calcSMC(B){
+  const sym=S.sym.id,tf=S.tf,len=B.length;
+  if(smcCache.sym===sym&&smcCache.tf===tf&&smcCache.len===len)return smcCache;
+  const fvg=[],ob=[],liq=[],bos=[];
+  const n=len;
+  // FVG: فجوة عادل القيمة (Fair Value Gap)
+  for(let i=2;i<n;i++){
+    const c0=B[i-2],c1=B[i-1],c2=B[i];
+    // فجوة صعودية: low[i] > high[i-2]
+    if(c2.l>c0.h){fvg.push({i0:i-2,i1:i,top:c2.l,bot:c0.h,bull:true,filled:false})}
+    // فجوة هبوطية: high[i] < low[i-2]
+    else if(c2.h<c0.l){fvg.push({i0:i-2,i1:i,top:c0.l,bot:c2.h,bull:false,filled:false})}
+  }
+  // وسم الفجوات المملوءة
+  for(const g of fvg){
+    for(let i=g.i1+1;i<n;i++){
+      if(B[i].l<=g.top&&B[i].h>=g.bot){g.filled=true;break}
+    }
+  }
+  // أوردر بلوك: آخر شمعة عكسية قبل حركة قوية
+  for(let i=1;i<n-2;i++){
+    const c=B[i],nxt=B[i+1];
+    const moveUp=nxt.c>nxt.o&&(nxt.h-nxt.l)>=(c.h-c.l)*1.5;
+    const moveDn=nxt.c<nxt.o&&(nxt.h-nxt.l)>=(c.h-c.l)*1.5;
+    if(moveDn&&c.c>=c.o){ob.push({i,top:c.h,bot:c.o,bull:true})}  // bearish OB
+    else if(moveUp&&c.c<=c.o){ob.push({i,top:c.o,bot:c.l,bull:false})} // bullish OB
+  }
+  // سحب السيولة: قمم/قيعان اختُرقت (stop hunt)
+  const lookback=Math.min(20,n);
+  for(let i=lookback;i<n;i++){
+    // قمة بارزة
+    let isSwH=true,isSwL=true;
+    for(let k=1;k<=5;k++){if(i-k<0)break;if(B[i-k].h>=B[i].h)isSwH=false;if(B[i-k].l<=B[i].l)isSwL=false}
+    for(let k=1;k<=5&&(isSwH||isSwL);k++){if(i+k>=n)break;if(B[i+k].h>B[i].h)isSwH=false;if(B[i+k].l<B[i].l)isSwL=false}
+    if(isSwH){
+      // هل اختُرقت بعدها؟
+      let swept=false;
+      for(let j=i+1;j<Math.min(i+30,n);j++){if(B[j].h>B[i].h){swept=true;break}}
+      if(swept)liq.push({i,p:B[i].h,bull:true})
+    }
+    if(isSwL){
+      let swept=false;
+      for(let j=i+1;j<Math.min(i+30,n);j++){if(B[j].l<B[i].l){swept=true;break}}
+      if(swept)liq.push({i,p:B[i].l,bull:false})
+    }
+  }
+  // كسر الهيكل BOS
+  for(let i=10;i<n;i++){
+    // حدد أعلى قمة في آخر 10 شموع
+    let ph=B[i-1].h,pl=B[i-1].l;
+    for(let k=2;k<=10&&i-k>=0;k++){ph=Math.max(ph,B[i-k].h);pl=Math.min(pl,B[i-k].l)}
+    if(B[i].c>ph&&B[i-1].c<=ph){bos.push({i,p:ph,bull:true})}
+    else if(B[i].c<pl&&B[i-1].c>=pl){bos.push({i,p:pl,bull:false})}
+  }
+  smcCache={sym,tf,len,fvg,ob,liq,bos};
+  return smcCache;
+}
+function drawSMC(){
+  if(!S.smcOn)return;
+  const B=S.bars;if(!B.length)return;
+  const smc=calcSMC(B);
+  cx.save();
+  cx.font='bold 11px sans-serif';cx.textBaseline='middle';
+  // FVG
+  const recentFvg=smc.fvg.filter(g=>!g.filled&&g.i1>=i0&&g.i0<=i1).slice(-20);
+  for(const g of recentFvg){
+    const x1=xOf(g.i0),x2=xOf(Math.min(g.i1+30,i1+10));
+    const y1=yOf(g.top),y2=yOf(g.bot),h=Math.abs(y2-y1);
+    cx.fillStyle=g.bull?'rgba(38,166,154,0.15)':'rgba(239,83,80,0.15)';
+    cx.fillRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),h);
+    cx.strokeStyle=g.bull?'rgba(38,166,154,0.5)':'rgba(239,83,80,0.5)';
+    cx.lineWidth=1;cx.setLineDash([3,3]);
+    cx.strokeRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),h);
+    cx.setLineDash([]);
+    cx.fillStyle=g.bull?'#26a69a':'#ef5350';
+    cx.textAlign='left';cx.fillText('فجوة',Math.min(x1,x2)+3,Math.min(y1,y2)+h/2);
+  }
+  // أوردر بلوك (آخر 10)
+  const recentOb=smc.ob.filter(o=>o.i>=i0&&o.i<=i1).slice(-10);
+  for(const o of recentOb){
+    const x1=xOf(o.i),x2=xOf(Math.min(o.i+40,i1+10));
+    const y1=yOf(o.top),y2=yOf(o.bot),h=Math.abs(y2-y1);
+    cx.fillStyle=o.bull?'rgba(239,83,80,0.12)':'rgba(38,166,154,0.12)';
+    cx.fillRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),Math.max(2,h));
+    cx.strokeStyle=o.bull?'rgba(239,83,80,0.6)':'rgba(38,166,154,0.6)';
+    cx.lineWidth=1.5;cx.strokeRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),Math.max(2,h));
+    cx.fillStyle=o.bull?'#ef5350':'#26a69a';
+    cx.textAlign='left';cx.fillText('أوردر بلوك',Math.min(x1,x2)+3,Math.min(y1,y2)+Math.max(2,h)/2);
+  }
+  // سحب السيولة
+  const recentLiq=smc.liq.filter(l=>l.i>=i0&&l.i<=i1).slice(-15);
+  for(const l of recentLiq){
+    const x=xOf(l.i),y=yOf(l.p);
+    cx.strokeStyle=l.bull?'#ffd54f':'#ce93d8';
+    cx.lineWidth=1.5;cx.setLineDash([2,4]);
+    cx.beginPath();cx.moveTo(x-S.barW*2,y);cx.lineTo(x+S.barW*5,y);cx.stroke();
+    cx.setLineDash([]);
+    cx.fillStyle=l.bull?'#ffd54f':'#ce93d8';
+    cx.textAlign='left';cx.fillText('سحب سيولة',x+S.barW*5+4,y);
+  }
+  // BOS (آخر 8)
+  const recentBos=smc.bos.filter(b=>b.i>=i0&&b.i<=i1).slice(-8);
+  for(const b of recentBos){
+    const x=xOf(b.i),y=yOf(b.p);
+    cx.strokeStyle=b.bull?'#26a69a':'#ef5350';
+    cx.lineWidth=2;
+    cx.beginPath();cx.moveTo(0,y);cx.lineTo(x,y);cx.stroke();
+    // تسمية
+    const lbl='كسر هيكل '+(b.bull?'↑':'↓');
+    const tw=cx.measureText(lbl).width+10;
+    cx.fillStyle=b.bull?'rgba(38,166,154,0.85)':'rgba(239,83,80,0.85)';
+    cx.fillRect(x-tw/2,y-11,tw,16);
+    cx.fillStyle='#fff';cx.textAlign='center';cx.fillText(lbl,x,y-3);
+  }
+  cx.restore();
+}
+/* SMC hit detection */
+function hitSMC(x,y){
+  if(!S.smcOn||!S.bars.length)return null;
+  const smc=calcSMC(S.bars);const TOL=12;
+  // FVG
+  for(const g of smc.fvg.filter(g=>!g.filled)){
+    const x1=xOf(g.i0),x2=xOf(g.i1+30),y1=yOf(g.top),y2=yOf(g.bot);
+    if(x>=Math.min(x1,x2)-TOL&&x<=Math.max(x1,x2)+TOL&&y>=Math.min(y1,y2)-TOL&&y<=Math.max(y1,y2)+TOL)
+      return{type:'fvg',label:'فجوة عادل القيمة (FVG)',detail:(g.bull?'صعودية':'هبوطية')+' | نطاق: '+fp(g.bot)+' – '+fp(g.top)};
+  }
+  // أوردر بلوك
+  for(const o of smc.ob.slice(-10)){
+    const x1=xOf(o.i),x2=xOf(o.i+40),y1=yOf(o.top),y2=yOf(o.bot);
+    if(x>=Math.min(x1,x2)-TOL&&x<=Math.max(x1,x2)+TOL&&y>=Math.min(y1,y2)-TOL&&y<=Math.max(y1,y2)+TOL)
+      return{type:'ob',label:'أوردر بلوك',detail:(o.bull?'هابط 🔴':'صاعد 🟢')+' | '+fp(o.bot)+' – '+fp(o.top)};
+  }
+  // سحب سيولة
+  for(const l of smc.liq){
+    const lx=xOf(l.i),ly=yOf(l.p);
+    if(Math.abs(y-ly)<TOL&&x>=lx-S.barW*2&&x<=lx+S.barW*8)
+      return{type:'liq',label:'سحب السيولة',detail:(l.bull?'قمة اختُرقت ↑':'قاع اختُرق ↓')+' عند '+fp(l.p)};
+  }
+  // BOS
+  for(const b of smc.bos.slice(-8)){
+    const bx=xOf(b.i),by=yOf(b.p);
+    if(Math.abs(y-by)<TOL&&x<=bx+TOL)
+      return{type:'bos',label:'كسر الهيكل (BOS)',detail:(b.bull?'كسر صعودي ↑':'كسر هبوطي ↓')+' عند '+fp(b.p)};
+  }
+  return null;
+}
+function showSMCInfo(info){
+  const old=document.getElementById('smcpop');if(old)old.remove();
+  const m=document.createElement('div');m.id='smcpop';
+  Object.assign(m.style,{position:'absolute',bottom:'60px',left:'50%',transform:'translateX(-50%)',
+    background:'var(--pn)',border:'1px solid var(--bd)',borderRadius:'14px',zIndex:10,
+    padding:'14px 20px',direction:'rtl',boxShadow:'0 4px 20px #0008',minWidth:'220px',textAlign:'center'});
+  const colors={fvg:'#26a69a',ob:'#ef5350',liq:'#ffd54f',bos:'#2962ff'};
+  m.innerHTML=`<div style="font-size:15px;font-weight:bold;color:${colors[info.type]||'#fff'};margin-bottom:6px">${info.label}</div><div style="font-size:13px;color:#ccc">${info.detail}</div>`;
+  const cb=document.createElement('button');
+  Object.assign(cb.style,{marginTop:'10px',background:'none',border:'1px solid var(--bd)',borderRadius:'8px',color:'var(--mu)',padding:'6px 16px',cursor:'pointer',fontSize:'12px'});
+  cb.textContent='✕ إغلاق';cb.onclick=()=>m.remove();m.appendChild(cb);
+  $('stage').appendChild(m);
+  setTimeout(()=>document.addEventListener('pointerdown',function h(e){if(!m.contains(e.target)){m.remove();document.removeEventListener('pointerdown',h)}},{once:false,capture:true}),200);
+}
+
 function drawUser(){
   const B=S.bars,ms=tfMs(),t0=B[0].t;
   const X=t=>xOf((t-t0)/ms);
@@ -1023,6 +1323,8 @@ function handleTap(x,y){
     if(S.meas){S.meas=null;dirty=true;return}
     const hi=hitDrawing(x,y);
     if(hi>=0){showDrawingMenu(hi);return}
+    const si=hitSMC(x,y);
+    if(si){showSMCInfo(si);return}
     return;
   }
   if(!S.bars.length)return;
@@ -1150,6 +1452,9 @@ function sheetDraw(){openSheet('أدوات الرسم',b=>{
   tile(g,'trash','مسح الرسومات',()=>{S.drawings=S.drawings.filter(d=>d.sym!==S.sym.id);S.meas=null;save();dirty=true;closeSheet()});
 })}
 function sheetInd(){openSheet('المؤشرات',b=>{
+  sec(b,'مؤشر SMC الذكي');
+  const smcd=li(b,'<span class="g">🧠 SMC — فجوة + سيولة + هيكل + أوردر بلوك</span><input type="checkbox" '+(S.smcOn?'checked':'')+'>',()=>{},false);
+  const smcc=smcd.querySelector('input');smcd.onclick=e=>{if(e.target!==smcc)smcc.checked=!smcc.checked;S.smcOn=smcc.checked;smcCache.len=-1;dirty=true};
   sec(b,'العرض');
   for(const k of Object.keys(SHN)){const d=li(b,'<span class="g">'+SHN[k]+'</span><input type="checkbox" '+(S.sh[k]?'checked':'')+'>',()=>{},false);
     const c=d.querySelector('input');d.onclick=e=>{if(e.target!==c)c.checked=!c.checked;S.sh[k]=c.checked;if(c.checked)S.hid[k]=false;if(k==='vol'&&c.checked)S.sh.delta=false;if(k==='delta'&&c.checked)S.sh.vol=false;save();dirty=true;sheetInd()}}
