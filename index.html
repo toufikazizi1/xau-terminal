@@ -521,7 +521,7 @@ function connect(){
   ws.onopen=()=>{
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'trades',coin:S.sym.coin}}));
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'l2Book',coin:S.sym.coin}}));
-    setStatus('live','مباشر · Hyperliquid v33');lastMsg=Date.now();
+    setStatus('live','مباشر · Hyperliquid v34');lastMsg=Date.now();
     clearInterval(pingT);pingT=setInterval(()=>{try{ws.send(JSON.stringify({method:'ping'}))}catch(e){}},25000);
     gotTimer=setTimeout(()=>{if(tok===S.tok&&!S.gotData)startDemo(true)},9000);
   };
@@ -923,6 +923,7 @@ function drawCross(){
 }
 /* ================= التفاعل ================= */
 const ptrs=new Map();let panStart=null,pinch=null,tapT=0,moved=0;
+S.dragIdx=-1;
 cv.addEventListener('pointerdown',e=>{
   cv.setPointerCapture(e.pointerId);const r=cv.getBoundingClientRect();
   ptrs.set(e.pointerId,{x:(e.clientX-r.left)/UK,y:(e.clientY-r.top)/UK});moved=0;tapT=Date.now();
@@ -934,6 +935,25 @@ cv.addEventListener('pointermove',e=>{
   const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)/UK,y=(e.clientY-r.top)/UK;
   if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,{x,y});
   if(pinch&&ptrs.size===2){const a=[...ptrs.values()];const d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);S.barW=Math.max(1.5,Math.min(140,pinch.bw*d/pinch.d));moved=99;dirty=true;return}
+  if(S.dragIdx>=0&&ptrs.has(e.pointerId)&&S.bars.length){
+    // تحريك رسمة
+    const d=S.drawings[S.dragIdx];if(d){
+      const t0=S.bars[0].t,ms=tfMs(),dt=iOfX(x)*ms,p=pOfY(y);
+      if(d.k==='h'){d.p1=p}
+      else if(d.k==='v'){d.t1=t0+dt}
+      else if(d.k==='x'){d.t1=t0+dt;d.p1=p}
+      else if(d.t2){
+        // نحرك كلا النقطتين معاً
+        if(!panStart._drag){panStart._drag={t1:d.t1,p1:d.p1,t2:d.t2,p2:d.p2,x0:x,y0:y}}
+        const ox=x-panStart._drag.x0,oy=y-panStart._drag.y0;
+        const dT=ox/S.barW*ms,dP=oy*(yMax-yMin)/(mainH*0.92);
+        d.t1=panStart._drag.t1+dT;d.p1=panStart._drag.p1-dP;
+        d.t2=panStart._drag.t2+dT;d.p2=panStart._drag.p2-dP;
+      }
+      moved=99;dirty=true;
+    }
+    return;
+  }
   if(panStart&&ptrs.has(e.pointerId)){
     const dx=x-panStart.x,dy=y-panStart.y;moved=Math.max(moved,Math.abs(dx)+Math.abs(dy));
     if(panStart.axis){S.yZoom=Math.max(0.15,Math.min(8,panStart.yz*Math.exp(dy*0.006)))}
@@ -946,6 +966,7 @@ cv.addEventListener('pointermove',e=>{
 function endPtr(e){
   const was=ptrs.get(e.pointerId);ptrs.delete(e.pointerId);
   if(ptrs.size<2)pinch=null;
+  if(S.dragIdx>=0){save();S.dragIdx=-1;dirty=true;return}
   if(was&&moved<7&&Date.now()-tapT<350&&was.x<plotW){
     S.cross={x:was.x,y:was.y};handleTap(was.x,was.y);dirty=true}
   if(!ptrs.size)panStart=null;
@@ -978,12 +999,24 @@ function hitDrawing(x,y){
   }
   return -1;
 }
+function showDrawingMenu(idx,x,y){
+  // قائمة صغيرة: حذف / تحريك
+  const old=document.getElementById('dmenu');if(old)old.remove();
+  const m=document.createElement('div');m.id='dmenu';
+  Object.assign(m.style,{position:'absolute',left:x+'px',top:y+'px',background:'var(--pn)',border:'1px solid var(--bd)',borderRadius:'10px',zIndex:10,overflow:'hidden',direction:'rtl'});
+  const btn=(t,fn)=>{const b=document.createElement('button');b.textContent=t;Object.assign(b.style,{display:'block',width:'100%',padding:'10px 18px',background:'none',border:'none',color:'var(--tx)',fontSize:'14px',cursor:'pointer',textAlign:'right'});b.onclick=()=>{m.remove();fn()};m.appendChild(b)};
+  btn('🗑 حذف',()=>{S.drawings.splice(idx,1);save();dirty=true});
+  btn('↕ تحريك',()=>{S.dragIdx=idx;toast('اسحب الرسمة للمكان الجديد')});
+  btn('✕ إلغاء',()=>{});
+  $('stage').appendChild(m);
+  // إغلاق عند النقر خارجه
+  setTimeout(()=>document.addEventListener('pointerdown',function h(){m.remove();document.removeEventListener('pointerdown',h)},{once:true}),100);
+}
 function handleTap(x,y){
   if(S.tool==='cross'){
     if(S.meas){S.meas=null;dirty=true;return}
-    // في وضع cross: نقر على رسمة يحذفها
     const hi=hitDrawing(x,y);
-    if(hi>=0){S.drawings.splice(hi,1);save();dirty=true;return}
+    if(hi>=0){showDrawingMenu(hi,x*UK,y*UK);return}
     return;
   }
   if(!S.bars.length)return;
