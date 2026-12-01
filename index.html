@@ -212,9 +212,10 @@ const S={
   barW:9,right:0,yZoom:1,cross:null,
   sh:{vol:true,delta:false,prof:true,hvn:true,heat:true,bigt:true},
   inds:[],objs:[],drawings:[],tool:'cross',pend:null,
-  gotData:false,tok:0,sizeEma:0,smcOn:true
+  gotData:false,tok:0,sizeEma:0,smcOn:true,
+  smcCfg:{fvg:{on:true,col:'#26a69a'},ob:{on:true,col:'#2962ff'},liq:{on:true,col:'#ffd54f'},bos:{on:true,col:'#26a69a'}}
 };
-function save(){try{localStorage.setItem('xt1',JSON.stringify({sym:S.sym.id,tf:S.tf,ct:S.ct,sh:S.sh,inds:S.inds.map(i=>({id:i.id,code:(i.builtin&&!i.edited)?null:i.code,edited:i.edited||false,name:i.name,params:i.params,on:i.on,builtin:i.builtin})),dr:S.drawings,cfg:S.cfg,hid:S.hid}))}catch(e){}}
+function save(){try{localStorage.setItem('xt1',JSON.stringify({sym:S.sym.id,tf:S.tf,ct:S.ct,sh:S.sh,inds:S.inds.map(i=>({id:i.id,code:(i.builtin&&!i.edited)?null:i.code,edited:i.edited||false,name:i.name,params:i.params,on:i.on,builtin:i.builtin})),dr:S.drawings,cfg:S.cfg,hid:S.hid,smcOn:S.smcOn,smcCfg:S.smcCfg}))}catch(e){}}
 const CFG0={vol:{ma:20},prof:{w:90,va:70},hvn:{n:3,th:1.4},heat:{op:1},bigt:{k:7,max:22},delta:{}};
 S.cfg=JSON.parse(JSON.stringify(CFG0));S.hid={};
 const CFGF={vol:[['ma','متوسط الحجم (MA)',1,100,1]],prof:[['w','عرض البروفايل (بكسل)',40,220,5],['va','Value Area %',50,95,1]],hvn:[['n','عدد المستويات',1,8,1],['th','الحد الأدنى (× المتوسط)',1,4,0.1]],heat:[['op','شدة الألوان',0.3,2.5,0.1]],bigt:[['k','حجم الصفقة الكبيرة (× المتوسط)',2,30,1],['max','أقصى حجم للكرة',8,50,1]],delta:[]};
@@ -910,62 +911,59 @@ function calcSMC(B){
   smcCache={sym,tf,len,fvg,ob,liq,bos};
   return smcCache;
 }
+function hexA(col,a){const r=parseInt(col.slice(1,3),16),g=parseInt(col.slice(3,5),16),b=parseInt(col.slice(5,7),16);return`rgba(${r},${g},${b},${a})`}
 function drawSMC(){
   if(!S.smcOn)return;
   const B=S.bars;if(!B.length)return;
-  const smc=calcSMC(B);
-  cx.save();
-  cx.font='bold 11px sans-serif';cx.textBaseline='middle';
+  const smc=calcSMC(B),c=S.smcCfg;
+  cx.save();cx.font='bold 11px sans-serif';cx.textBaseline='middle';
   // FVG
-  const recentFvg=smc.fvg.filter(g=>!g.filled&&g.i1>=i0&&g.i0<=i1).slice(-20);
-  for(const g of recentFvg){
-    const x1=xOf(g.i0),x2=xOf(Math.min(g.i1+30,i1+10));
-    const y1=yOf(g.top),y2=yOf(g.bot),h=Math.abs(y2-y1);
-    cx.fillStyle=g.bull?'rgba(38,166,154,0.15)':'rgba(239,83,80,0.15)';
-    cx.fillRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),h);
-    cx.strokeStyle=g.bull?'rgba(38,166,154,0.5)':'rgba(239,83,80,0.5)';
-    cx.lineWidth=1;cx.setLineDash([3,3]);
-    cx.strokeRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),h);
-    cx.setLineDash([]);
-    cx.fillStyle=g.bull?'#26a69a':'#ef5350';
-    cx.textAlign='left';cx.fillText('فجوة',Math.min(x1,x2)+3,Math.min(y1,y2)+h/2);
+  if(c.fvg.on){
+    const col=c.fvg.col;
+    for(const g of smc.fvg.filter(g=>!g.filled&&g.i1>=i0&&g.i0<=i1).slice(-20)){
+      const x1=xOf(g.i0),x2=xOf(Math.min(g.i1+30,i1+10));
+      const y1=yOf(g.top),y2=yOf(g.bot),h=Math.abs(y2-y1);
+      const fillCol=g.bull?hexA(col,0.15):hexA('#ef5350',0.15);
+      const strkCol=g.bull?hexA(col,0.5):hexA('#ef5350',0.5);
+      cx.fillStyle=fillCol;cx.fillRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),h);
+      cx.strokeStyle=strkCol;cx.lineWidth=1;cx.setLineDash([3,3]);
+      cx.strokeRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),h);cx.setLineDash([]);
+      cx.fillStyle=g.bull?col:'#ef5350';cx.textAlign='left';cx.fillText('فجوة',Math.min(x1,x2)+3,Math.min(y1,y2)+h/2);
+    }
   }
-  // أوردر بلوك (آخر 10)
-  const recentOb=smc.ob.filter(o=>o.i>=i0&&o.i<=i1).slice(-10);
-  for(const o of recentOb){
-    const x1=xOf(o.i),x2=xOf(Math.min(o.i+40,i1+10));
-    const y1=yOf(o.top),y2=yOf(o.bot),h=Math.abs(y2-y1);
-    cx.fillStyle=o.bull?'rgba(239,83,80,0.12)':'rgba(38,166,154,0.12)';
-    cx.fillRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),Math.max(2,h));
-    cx.strokeStyle=o.bull?'rgba(239,83,80,0.6)':'rgba(38,166,154,0.6)';
-    cx.lineWidth=1.5;cx.strokeRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),Math.max(2,h));
-    cx.fillStyle=o.bull?'#ef5350':'#26a69a';
-    cx.textAlign='left';cx.fillText('أوردر بلوك',Math.min(x1,x2)+3,Math.min(y1,y2)+Math.max(2,h)/2);
+  // أوردر بلوك
+  if(c.ob.on){
+    const col=c.ob.col;
+    for(const o of smc.ob.filter(o=>o.i>=i0&&o.i<=i1).slice(-10)){
+      const x1=xOf(o.i),x2=xOf(Math.min(o.i+40,i1+10));
+      const y1=yOf(o.top),y2=yOf(o.bot),h=Math.abs(y2-y1);
+      cx.fillStyle=hexA(col,0.15);cx.fillRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),Math.max(2,h));
+      cx.strokeStyle=hexA(col,0.7);cx.lineWidth=1.5;cx.strokeRect(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),Math.max(2,h));
+      cx.fillStyle=col;cx.textAlign='left';cx.fillText('أوردر بلوك',Math.min(x1,x2)+3,Math.min(y1,y2)+Math.max(2,h)/2);
+    }
   }
   // سحب السيولة
-  const recentLiq=smc.liq.filter(l=>l.i>=i0&&l.i<=i1).slice(-15);
-  for(const l of recentLiq){
-    const x=xOf(l.i),y=yOf(l.p);
-    cx.strokeStyle=l.bull?'#ffd54f':'#ce93d8';
-    cx.lineWidth=1.5;cx.setLineDash([2,4]);
-    cx.beginPath();cx.moveTo(x-S.barW*2,y);cx.lineTo(x+S.barW*5,y);cx.stroke();
-    cx.setLineDash([]);
-    cx.fillStyle=l.bull?'#ffd54f':'#ce93d8';
-    cx.textAlign='left';cx.fillText('سحب سيولة',x+S.barW*5+4,y);
+  if(c.liq.on){
+    const col=c.liq.col;
+    for(const l of smc.liq.filter(l=>l.i>=i0&&l.i<=i1).slice(-15)){
+      const x=xOf(l.i),y=yOf(l.p);
+      cx.strokeStyle=col;cx.lineWidth=1.5;cx.setLineDash([2,4]);
+      cx.beginPath();cx.moveTo(x-S.barW*2,y);cx.lineTo(x+S.barW*5,y);cx.stroke();cx.setLineDash([]);
+      cx.fillStyle=col;cx.textAlign='left';cx.fillText('سحب سيولة',x+S.barW*5+4,y);
+    }
   }
-  // BOS (آخر 8)
-  const recentBos=smc.bos.filter(b=>b.i>=i0&&b.i<=i1).slice(-8);
-  for(const b of recentBos){
-    const x=xOf(b.i),y=yOf(b.p);
-    cx.strokeStyle=b.bull?'#26a69a':'#ef5350';
-    cx.lineWidth=2;
-    cx.beginPath();cx.moveTo(0,y);cx.lineTo(x,y);cx.stroke();
-    // تسمية
-    const lbl='كسر هيكل '+(b.bull?'↑':'↓');
-    const tw=cx.measureText(lbl).width+10;
-    cx.fillStyle=b.bull?'rgba(38,166,154,0.85)':'rgba(239,83,80,0.85)';
-    cx.fillRect(x-tw/2,y-11,tw,16);
-    cx.fillStyle='#fff';cx.textAlign='center';cx.fillText(lbl,x,y-3);
+  // BOS
+  if(c.bos.on){
+    const col=c.bos.col;
+    for(const b of smc.bos.filter(b=>b.i>=i0&&b.i<=i1).slice(-8)){
+      const x=xOf(b.i),y=yOf(b.p);
+      cx.strokeStyle=b.bull?col:'#ef5350';cx.lineWidth=2;
+      cx.beginPath();cx.moveTo(0,y);cx.lineTo(x,y);cx.stroke();
+      const lbl='كسر هيكل '+(b.bull?'↑':'↓');
+      const tw=cx.measureText(lbl).width+10;
+      cx.fillStyle=b.bull?hexA(col,0.85):'rgba(239,83,80,0.85)';
+      cx.fillRect(x-tw/2,y-11,tw,16);cx.fillStyle='#fff';cx.textAlign='center';cx.fillText(lbl,x,y-3);
+    }
   }
   cx.restore();
 }
@@ -1315,10 +1313,34 @@ function sheetDraw(){openSheet('أدوات الرسم',b=>{
   for(const k of['t','a','h','v','r','f','m','x'])tile(g,k,TOOLN[k],()=>{closeSheet();setTool(k);toast(k==='h'||k==='v'||k==='x'?'اضغط على الشارت':'اضغط نقطتين على الشارت')});
   tile(g,'trash','مسح الرسومات',()=>{S.drawings=S.drawings.filter(d=>d.sym!==S.sym.id);S.meas=null;save();dirty=true;closeSheet()});
 })}
+function sheetSMCCfg(){openSheet('إعدادات SMC',b=>{
+  const items=[
+    {k:'fvg',n:'فجوة (FVG)'},
+    {k:'ob', n:'أوردر بلوك'},
+    {k:'liq',n:'سحب السيولة'},
+    {k:'bos',n:'كسر الهيكل BOS'}
+  ];
+  for(const it of items){
+    const cfg=S.smcCfg[it.k];
+    const row=document.createElement('div');
+    row.style.cssText='display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd)';
+    row.innerHTML=`<span style="flex:1;font-size:15px">${it.n}</span>
+      <input type="color" value="${cfg.col}" style="width:36px;height:36px;border:none;background:none;cursor:pointer;border-radius:8px">
+      <input type="checkbox" ${cfg.on?'checked':''} style="width:22px;height:22px;cursor:pointer">`;
+    const colorInp=row.querySelectorAll('input')[0];
+    const chkInp=row.querySelectorAll('input')[1];
+    colorInp.oninput=()=>{cfg.col=colorInp.value;smcCache.len=-1;save();dirty=true};
+    chkInp.onchange=()=>{cfg.on=chkInp.checked;smcCache.len=-1;save();dirty=true};
+    b.appendChild(row);
+  }
+  const rst=document.createElement('button');rst.className='btn';rst.style.cssText='width:100%;margin-top:14px;padding:12px';rst.textContent='↺ استرجاع الألوان الافتراضية';
+  rst.onclick=()=>{S.smcCfg={fvg:{on:true,col:'#26a69a'},ob:{on:true,col:'#2962ff'},liq:{on:true,col:'#ffd54f'},bos:{on:true,col:'#26a69a'}};smcCache.len=-1;save();dirty=true;sheetSMCCfg()};
+  b.appendChild(rst);
+})}
 function sheetInd(){openSheet('المؤشرات',b=>{
   sec(b,'مؤشر SMC الذكي');
-  const smcd=li(b,'<span class="g">🧠 SMC — فجوة + سيولة + هيكل + أوردر بلوك</span><input type="checkbox" '+(S.smcOn?'checked':'')+'>',()=>{},false);
-  const smcc=smcd.querySelector('input');smcd.onclick=e=>{if(e.target!==smcc)smcc.checked=!smcc.checked;S.smcOn=smcc.checked;smcCache.len=-1;dirty=true};
+  const smcd=li(b,'<span class="g">🧠 SMC — فجوة + سيولة + هيكل + أوردر بلوك</span><button class="btn" data-cfg="1" style="padding:6px 12px;margin-left:6px">⚙ إعدادات</button><input type="checkbox" '+(S.smcOn?'checked':'')+'>',()=>{},false);
+  const smcc=smcd.querySelector('input');smcd.onclick=e=>{if(e.target.dataset&&e.target.dataset.cfg){closeSheet();sheetSMCCfg();return}if(e.target!==smcc)smcc.checked=!smcc.checked;S.smcOn=smcc.checked;smcCache.len=-1;save();dirty=true};
   sec(b,'العرض');
   for(const k of Object.keys(SHN)){const d=li(b,'<span class="g">'+SHN[k]+'</span><input type="checkbox" '+(S.sh[k]?'checked':'')+'>',()=>{},false);
     const c=d.querySelector('input');d.onclick=e=>{if(e.target!==c)c.checked=!c.checked;S.sh[k]=c.checked;if(c.checked)S.hid[k]=false;if(k==='vol'&&c.checked)S.sh.delta=false;if(k==='delta'&&c.checked)S.sh.vol=false;save();dirty=true;sheetInd()}}
@@ -1542,6 +1564,8 @@ function init(){
   try{S.alerts=JSON.parse(localStorage.getItem('xt_alerts')||'[]')}catch(e){}
   if(st){
     S.sym=SYMS.find(s=>s.id===st.sym)||S.sym;S.tf=st.tf||60;S.ct=st.ct||'candle';Object.assign(S.sh,st.sh||{});S.drawings=st.dr||[];if(st.cfg)for(const k in st.cfg)S.cfg[k]=Object.assign({},CFG0[k]||{},st.cfg[k]);S.hid=st.hid||{};
+    if(st.smcOn!=null)S.smcOn=st.smcOn;
+    if(st.smcCfg)for(const k in st.smcCfg)if(S.smcCfg[k])Object.assign(S.smcCfg[k],st.smcCfg[k]);
     for(const i of st.inds||[]){
       const b=S.inds.find(x=>x.id===i.id);
       if(b){b.on=i.on;b.params=i.params||b.params;if(i.edited&&i.code){b.code=i.code;b.edited=true;if(i.name)b.name=i.name}}
