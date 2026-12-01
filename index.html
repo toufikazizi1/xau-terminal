@@ -521,7 +521,7 @@ function connect(){
   ws.onopen=()=>{
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'trades',coin:S.sym.coin}}));
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'l2Book',coin:S.sym.coin}}));
-    setStatus('live','مباشر · Hyperliquid v32');lastMsg=Date.now();
+    setStatus('live','مباشر · Hyperliquid v33');lastMsg=Date.now();
     clearInterval(pingT);pingT=setInterval(()=>{try{ws.send(JSON.stringify({method:'ping'}))}catch(e){}},25000);
     gotTimer=setTimeout(()=>{if(tok===S.tok&&!S.gotData)startDemo(true)},9000);
   };
@@ -959,8 +959,33 @@ cv.addEventListener('wheel',e=>{
   else{S.barW=Math.max(1.5,Math.min(140,S.barW*(e.deltaY>0?0.9:1.1)));S.right=iAt+(plotW-x)/S.barW}
   dirty=true;
 },{passive:false});
+function hitDrawing(x,y){
+  if(!S.bars.length)return -1;
+  const t0=S.bars[0].t,ms=tfMs();
+  const X=t=>xOf((t-t0)/ms);
+  const TOL=14;
+  const ptSeg=(ax,ay,bx,by,px,py)=>{const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy;if(!l2)return Math.hypot(px-ax,py-ay);const t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/l2));return Math.hypot(px-ax-t*dx,py-ay-t*dy)};
+  for(let i=S.drawings.length-1;i>=0;i--){
+    const d=S.drawings[i];if(d.sym!==S.sym.id)continue;
+    if(d.k==='h'){if(Math.abs(y-yOf(d.p1))<TOL)return i}
+    else if(d.k==='v'){if(Math.abs(x-X(d.t1))<TOL)return i}
+    else if(d.k==='x'){if(Math.abs(x-X(d.t1))<TOL*2&&Math.abs(y-yOf(d.p1))<TOL*2)return i}
+    else if(d.t2){
+      const x1=X(d.t1),y1=yOf(d.p1),x2=X(d.t2),y2=yOf(d.p2);
+      if(d.k==='r'||d.k==='f'){const mx=Math.min(x1,x2),Mx=Math.max(x1,x2),my=Math.min(y1,y2),My=Math.max(y1,y2);if(x>=mx-TOL&&x<=Mx+TOL&&y>=my-TOL&&y<=My+TOL&&(x<=mx+TOL||x>=Mx-TOL||y<=my+TOL||y>=My-TOL))return i}
+      else if(ptSeg(x1,y1,x2,y2,x,y)<TOL)return i;
+    }
+  }
+  return -1;
+}
 function handleTap(x,y){
-  if(S.tool==='cross'){if(S.meas){S.meas=null;dirty=true}return}
+  if(S.tool==='cross'){
+    if(S.meas){S.meas=null;dirty=true;return}
+    // في وضع cross: نقر على رسمة يحذفها
+    const hi=hitDrawing(x,y);
+    if(hi>=0){S.drawings.splice(hi,1);save();dirty=true;return}
+    return;
+  }
   if(!S.bars.length)return;
   const t0=S.bars[0].t,t=t0+iOfX(x)*tfMs(),p=pOfY(y),T=S.tool;
   if(T==='h'){S.drawings.push({sym:S.sym.id,k:'h',p1:p});save();setTool('cross')}
