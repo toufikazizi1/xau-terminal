@@ -227,17 +227,90 @@ function openCfg(k){openSheet(SHN[k]+' — إعدادات',b=>{
 function detectParams(i){const out={};const re=/params\.(\w+)\s*(?:\|\||\?\?)\s*(-?\d+\.?\d*|'[^']*'|"[^"]*"|true|false)/g;let m;
   while((m=re.exec(i.code||''))){let v=m[2];if(v==='true')v=true;else if(v==='false')v=false;else if(/^['"]/.test(v))v=v.slice(1,-1);else v=+v;if(!(m[1] in out))out[m[1]]=v}
   for(const k in (i.params||{}))out[k]=i.params[k];return out}
-function openIndSettings(i){openSheet(i.name+' — إعدادات',b=>{
-  const P=detectParams(i),ks=Object.keys(P);
-  if(!ks.length){const d=document.createElement('div');d.className='small';d.style.padding='14px';d.textContent='هذا المؤشر ما فيه إعدادات. تقدر تعدّل الكود.';b.appendChild(d)}
-  for(const k of ks){const v=P[k],isB=typeof v==='boolean',isN=typeof v==='number';
-    const d=li(b,'<span class="g" style="direction:ltr">'+k+'</span>'+(isB?'<input type="checkbox" '+(v?'checked':'')+'>':'<input type="'+(isN?'number':'text')+'" step="any" style="width:130px;direction:ltr" value="'+v+'">'),()=>{},false);
-    const inp=d.querySelector('input');inp.onchange=()=>{i.params=i.params||{};i.params[k]=isB?inp.checked:isN?(+inp.value):inp.value;if(isN&&!isFinite(i.params[k]))i.params[k]=v;save();dirty=true;legKey=''};
-    if(isB)d.onclick=e=>{if(e.target!==inp)inp.checked=!inp.checked;inp.onchange()}}
-  const row=document.createElement('div');row.style.cssText='display:flex;gap:8px;margin-top:12px';
-  const e=document.createElement('button');e.className='btn on';e.style.cssText='flex:1;padding:12px';e.textContent='تعديل الكود';e.onclick=()=>{closeSheet();openEditor(i)};
-  const r=document.createElement('button');r.className='btn';r.style.cssText='flex:1;padding:12px';r.textContent='استرجاع الافتراضي';r.onclick=()=>{i.params={};save();dirty=true;openIndSettings(i)};
-  row.appendChild(e);if(ks.length)row.appendChild(r);b.appendChild(row)})}
+/* ---- نظام إعدادات موحد بـ 3 تبويبات (مدخلات / نمط / ظهور) ---- */
+function openIndSettings(i){
+  openSheet(i.name+' — إعدادات',b=>{
+    /* تبويبات */
+    const tabs=['مدخلات','نمط','ظهور'];
+    const tabBar=document.createElement('div');
+    tabBar.style.cssText='display:flex;gap:0;margin-bottom:14px;border-bottom:2px solid var(--bd);position:sticky;top:0;background:var(--pn);z-index:2';
+    const panels=tabs.map((_,ti)=>{
+      const p=document.createElement('div');p.style.display=ti===0?'block':'none';return p;
+    });
+    tabs.forEach((t,ti)=>{
+      const btn=document.createElement('button');
+      btn.textContent=t;btn.style.cssText='flex:1;background:none;border:none;color:var(--mu);padding:10px 4px;font:600 14px inherit;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px';
+      if(ti===0){btn.style.color='var(--tx)';btn.style.borderBottomColor='var(--ac)'}
+      btn.onclick=()=>{
+        panels.forEach((p,pi)=>p.style.display=pi===ti?'block':'none');
+        tabBar.querySelectorAll('button').forEach((tb,bi)=>{tb.style.color=bi===ti?'var(--tx)':'var(--mu)';tb.style.borderBottomColor=bi===ti?'var(--ac)':'transparent'});
+      };
+      tabBar.appendChild(btn);
+    });
+    b.appendChild(tabBar);
+    panels.forEach(p=>b.appendChild(p));
+
+    /* تبويب 0: مدخلات */
+    const P=detectParams(i),ks=Object.keys(P);
+    if(!ks.length){const d=document.createElement('div');d.className='small';d.style.padding='14px';d.textContent='هذا المؤشر ما فيه إعدادات. تقدر تعدّل الكود.';panels[0].appendChild(d)}
+    for(const k of ks){
+      const v=P[k],isB=typeof v==='boolean',isN=typeof v==='number';
+      const d=li(panels[0],'<span class="g" style="direction:ltr">'+k+'</span>'+(isB?'<input type="checkbox" '+(v?'checked':'')+'>':'<input type="'+(isN?'number':'text')+'" step="any" style="width:130px;direction:ltr" value="'+v+'">'),()=>{},false);
+      const inp=d.querySelector('input');
+      inp.onchange=()=>{i.params=i.params||{};i.params[k]=isB?inp.checked:isN?(+inp.value):inp.value;if(isN&&!isFinite(i.params[k]))i.params[k]=v;save();dirty=true;legKey=''};
+      if(isB)d.onclick=e=>{if(e.target!==inp)inp.checked=!inp.checked;inp.onchange()};
+    }
+    const rstBtn=document.createElement('button');rstBtn.className='btn';rstBtn.style.cssText='width:100%;margin-top:12px;padding:11px';rstBtn.textContent='↺ استرجاع الافتراضي';
+    rstBtn.onclick=()=>{i.params={};save();dirty=true;openIndSettings(i)};
+    if(ks.length)panels[0].appendChild(rstBtn);
+
+    /* تبويب 1: نمط — مستخرج تلقائي للألوان من الكود */
+    const colRe=/(ctx\.plot|ctx\.hline|ctx\.fill)\([^,]*,\s*'(#[0-9a-fA-F]{3,8}|rgba?\([^)]+\))'/g;
+    const colMatches=[];let m2;const src=i.code||'';
+    while((m2=colRe.exec(src)))colMatches.push({fn:m2[1],col:m2[2]});
+    if(!colMatches.length){const d=document.createElement('div');d.className='small';d.style.padding='14px';d.textContent='لا توجد ألوان قابلة للتعديل في هذا المؤشر.';panels[1].appendChild(d)}
+    colMatches.forEach((cm,ci)=>{
+      const row=document.createElement('div');
+      row.style.cssText='display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd)';
+      row.innerHTML='<span style="flex:1;font-size:14px">لون '+(ci+1)+' ('+cm.fn+')</span><input type="color" style="width:38px;height:38px;border:none;background:none;cursor:pointer;border-radius:8px">';
+      const cinp=row.querySelector('input');
+      /* تحويل أي تنسيق لـ hex */
+      const toHex=c=>{if(/^#/.test(c)){if(c.length===4)return '#'+c[1]+c[1]+c[2]+c[2]+c[3]+c[3];return c.slice(0,7)}return c};
+      cinp.value=toHex(cm.col);
+      cinp.oninput=()=>{
+        const newCol=cinp.value;
+        i.code=i.code.replace(cm.col,newCol);cm.col=newCol;
+        i.edited=true;save();dirty=true;legKey='';
+      };
+      panels[1].appendChild(row);
+    });
+
+    /* تبويب 2: ظهور */
+    const visRow=document.createElement('div');
+    visRow.style.cssText='display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--bd)';
+    visRow.innerHTML='<span style="flex:1;font-size:15px">إظهار المؤشر</span><input type="checkbox" style="width:22px;height:22px;cursor:pointer" '+(i.on?'checked':'')+' >';
+    const visChk=visRow.querySelector('input');
+    visChk.onchange=()=>{i.on=visChk.checked;if(i.on&&S.hid)S.hid[i.id]=false;save();dirty=true;legKey=''};
+    panels[2].appendChild(visRow);
+
+    /* اسم المؤشر */
+    const nameRow=document.createElement('div');
+    nameRow.style.cssText='padding:12px 0;border-bottom:1px solid var(--bd)';
+    nameRow.innerHTML='<div style="color:var(--mu);font-size:12px;margin-bottom:6px">اسم المؤشر</div><input type="text" value="'+i.name+'" style="width:100%">';
+    const nameInp=nameRow.querySelector('input');
+    nameInp.onchange=()=>{if(nameInp.value.trim())i.name=nameInp.value.trim();save();legKey=''};
+    panels[2].appendChild(nameRow);
+
+    /* أزرار سفلية */
+    const actRow=document.createElement('div');actRow.style.cssText='display:flex;gap:8px;margin-top:14px';
+    const eBtn=document.createElement('button');eBtn.className='btn on';eBtn.style.cssText='flex:1;padding:12px';eBtn.textContent='✏ تعديل الكود';
+    eBtn.onclick=()=>{closeSheet();openEditor(i)};
+    const dBtn=document.createElement('button');dBtn.className='btn';dBtn.style.cssText='flex:1;padding:12px;color:#ef5350';dBtn.textContent='🗑 إزالة';
+    dBtn.onclick=()=>{if(!i.builtin){libSave(i);removeFromChart(i);toast('انحذف من الشارت (محفوظ في المكتبة)');}else{i.on=false;if(S.hid)S.hid[i.id]=true;save();dirty=true;}closeSheet()};
+    actRow.appendChild(eBtn);actRow.appendChild(dBtn);
+    b.appendChild(actRow);
+  });
+}
 function libGet(){try{return JSON.parse(localStorage.getItem('xt_lib')||'[]')}catch(e){return[]}}
 function libSet(a){try{localStorage.setItem('xt_lib',JSON.stringify(a))}catch(e){}}
 function libSave(i){if(i.builtin)return;const a=libGet().filter(x=>x.id!==i.id);a.push({id:i.id,name:i.name,code:i.code,params:i.params});libSet(a)}
@@ -1313,40 +1386,72 @@ function sheetDraw(){openSheet('أدوات الرسم',b=>{
   for(const k of['t','a','h','v','r','f','m','x'])tile(g,k,TOOLN[k],()=>{closeSheet();setTool(k);toast(k==='h'||k==='v'||k==='x'?'اضغط على الشارت':'اضغط نقطتين على الشارت')});
   tile(g,'trash','مسح الرسومات',()=>{S.drawings=S.drawings.filter(d=>d.sym!==S.sym.id);S.meas=null;save();dirty=true;closeSheet()});
 })}
-function sheetSMCCfg(){openSheet('إعدادات SMC',b=>{
-  const items=[
-    {k:'fvg',n:'فجوة (FVG)'},
-    {k:'ob', n:'أوردر بلوك'},
-    {k:'liq',n:'سحب السيولة'},
-    {k:'bos',n:'كسر الهيكل BOS'}
-  ];
+function sheetSMCCfg(){openSheet('SMC — إعدادات',b=>{
+  const tabs=['مدخلات','نمط','ظهور'];
+  const tabBar=document.createElement('div');
+  tabBar.style.cssText='display:flex;gap:0;margin-bottom:14px;border-bottom:2px solid var(--bd);position:sticky;top:0;background:var(--pn);z-index:2';
+  const panels=tabs.map((_,ti)=>{const p=document.createElement('div');p.style.display=ti===0?'block':'none';return p});
+  tabs.forEach((t,ti)=>{
+    const btn=document.createElement('button');
+    btn.textContent=t;btn.style.cssText='flex:1;background:none;border:none;color:var(--mu);padding:10px 4px;font:600 14px inherit;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px';
+    if(ti===0){btn.style.color='var(--tx)';btn.style.borderBottomColor='var(--ac)'}
+    btn.onclick=()=>{
+      panels.forEach((p,pi)=>p.style.display=pi===ti?'block':'none');
+      tabBar.querySelectorAll('button').forEach((tb,bi)=>{tb.style.color=bi===ti?'var(--tx)':'var(--mu)';tb.style.borderBottomColor=bi===ti?'var(--ac)':'transparent'});
+    };
+    tabBar.appendChild(btn);
+  });
+  b.appendChild(tabBar);panels.forEach(p=>b.appendChild(p));
+
+  /* تبويب 0: مدخلات — إعدادات الحساب */
+  const lbRow=document.createElement('div');lbRow.style.cssText='display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd)';
+  lbRow.innerHTML='<span style="flex:1;font-size:14px">نطاق البحث (Lookback)</span><input type="number" min="10" max="500" step="1" style="width:90px;direction:ltr" value="'+(S.smcCfg.lookback||100)+'">';
+  lbRow.querySelector('input').onchange=e=>{const v=Math.max(10,Math.min(500,+e.target.value));S.smcCfg.lookback=v;e.target.value=v;smcCache.len=-1;save();dirty=true};
+  panels[0].appendChild(lbRow);
+  const rstBtn=document.createElement('button');rstBtn.className='btn';rstBtn.style.cssText='width:100%;margin-top:14px;padding:11px';rstBtn.textContent='↺ استرجاع الافتراضي';
+  rstBtn.onclick=()=>{S.smcCfg={fvg:{on:true,col:'#26a69a'},ob:{on:true,col:'#2962ff'},liq:{on:true,col:'#ffd54f'},bos:{on:true,col:'#26a69a'},lookback:100};smcCache.len=-1;save();dirty=true;sheetSMCCfg()};
+  panels[0].appendChild(rstBtn);
+
+  /* تبويب 1: نمط — ألوان */
+  const items=[{k:'fvg',n:'فجوة (FVG)'},{k:'ob',n:'أوردر بلوك'},{k:'liq',n:'سحب السيولة'},{k:'bos',n:'كسر الهيكل BOS'}];
   for(const it of items){
     const cfg=S.smcCfg[it.k];
     const row=document.createElement('div');
     row.style.cssText='display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd)';
-    row.innerHTML=`<span style="flex:1;font-size:15px">${it.n}</span>
-      <input type="color" value="${cfg.col}" style="width:36px;height:36px;border:none;background:none;cursor:pointer;border-radius:8px">
-      <input type="checkbox" ${cfg.on?'checked':''} style="width:22px;height:22px;cursor:pointer">`;
-    const colorInp=row.querySelectorAll('input')[0];
-    const chkInp=row.querySelectorAll('input')[1];
-    colorInp.oninput=()=>{cfg.col=colorInp.value;smcCache.len=-1;save();dirty=true};
-    chkInp.onchange=()=>{cfg.on=chkInp.checked;smcCache.len=-1;save();dirty=true};
-    b.appendChild(row);
+    row.innerHTML='<span style="flex:1;font-size:15px">'+it.n+'</span><input type="color" value="'+cfg.col+'" style="width:38px;height:38px;border:none;background:none;cursor:pointer;border-radius:8px">';
+    row.querySelector('input').oninput=e=>{cfg.col=e.target.value;smcCache.len=-1;save();dirty=true};
+    panels[1].appendChild(row);
   }
-  const rst=document.createElement('button');rst.className='btn';rst.style.cssText='width:100%;margin-top:14px;padding:12px';rst.textContent='↺ استرجاع الألوان الافتراضية';
-  rst.onclick=()=>{S.smcCfg={fvg:{on:true,col:'#26a69a'},ob:{on:true,col:'#2962ff'},liq:{on:true,col:'#ffd54f'},bos:{on:true,col:'#26a69a'}};smcCache.len=-1;save();dirty=true;sheetSMCCfg()};
-  b.appendChild(rst);
+
+  /* تبويب 2: ظهور — تفعيل / إيقاف كل نوع */
+  const visItems=[{k:'fvg',n:'فجوة (FVG)'},{k:'ob',n:'أوردر بلوك'},{k:'liq',n:'سحب السيولة'},{k:'bos',n:'كسر الهيكل BOS'}];
+  for(const it of visItems){
+    const cfg=S.smcCfg[it.k];
+    const row=document.createElement('div');
+    row.style.cssText='display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd)';
+    row.innerHTML='<span style="flex:1;font-size:15px">'+it.n+'</span><input type="checkbox" '+(cfg.on?'checked':'')+' style="width:22px;height:22px;cursor:pointer">';
+    const chk=row.querySelector('input');
+    chk.onchange=()=>{cfg.on=chk.checked;smcCache.len=-1;save();dirty=true};
+    row.onclick=e=>{if(e.target!==chk)chk.checked=!chk.checked;chk.onchange()};
+    panels[2].appendChild(row);
+  }
+  const smcVisRow=document.createElement('div');smcVisRow.style.cssText='display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--bd);margin-top:4px';
+  smcVisRow.innerHTML='<span style="flex:1;font-size:15px;font-weight:600">إظهار SMC كله</span><input type="checkbox" '+(S.smcOn?'checked':'')+' style="width:22px;height:22px;cursor:pointer">';
+  const smcChk=smcVisRow.querySelector('input');
+  smcChk.onchange=()=>{S.smcOn=smcChk.checked;smcCache.len=-1;save();dirty=true};
+  smcVisRow.onclick=e=>{if(e.target!==smcChk)smcChk.checked=!smcChk.checked;smcChk.onchange()};
+  panels[2].appendChild(smcVisRow);
 })}
 function sheetInd(){openSheet('المؤشرات',b=>{
   sec(b,'مؤشر SMC الذكي');
-  const smcd=li(b,'<span class="g">🧠 SMC — فجوة + سيولة + هيكل + أوردر بلوك</span><button class="btn" data-cfg="1" style="padding:6px 12px;margin-left:6px">⚙ إعدادات</button><input type="checkbox" '+(S.smcOn?'checked':'')+'>',()=>{},false);
+  const smcd=li(b,'<span class="g">🧠 SMC — فجوة + سيولة + هيكل + أوردر بلوك</span><button class="btn" data-cfg="1" style="padding:8px 12px">⚙ إعدادات</button><input type="checkbox" '+(S.smcOn?'checked':'')+'>',()=>{},false);
   const smcc=smcd.querySelector('input');smcd.onclick=e=>{if(e.target.dataset&&e.target.dataset.cfg){closeSheet();sheetSMCCfg();return}if(e.target!==smcc)smcc.checked=!smcc.checked;S.smcOn=smcc.checked;smcCache.len=-1;save();dirty=true};
   sec(b,'العرض');
   for(const k of Object.keys(SHN)){const d=li(b,'<span class="g">'+SHN[k]+'</span><input type="checkbox" '+(S.sh[k]?'checked':'')+'>',()=>{},false);
     const c=d.querySelector('input');d.onclick=e=>{if(e.target!==c)c.checked=!c.checked;S.sh[k]=c.checked;if(c.checked)S.hid[k]=false;if(k==='vol'&&c.checked)S.sh.delta=false;if(k==='delta'&&c.checked)S.sh.vol=false;save();dirty=true;sheetInd()}}
   sec(b,'مؤشرات الكود');
-  for(const i of S.inds){const d=li(b,'<span class="g">'+i.name+(i.builtin?' <span class="small">(مدمج)</span>':'')+'</span><button class="btn" data-a="e" style="padding:8px 12px">تعديل</button>'+(i.builtin?'':'<button class="btn" data-a="d" style="padding:8px 12px;color:#ef5350">حذف</button>')+'<input type="checkbox" '+(i.on?'checked':'')+'>',()=>{},false);
-    const c=d.querySelector('input');d.onclick=e=>{const a=e.target.dataset&&e.target.dataset.a;if(a==='e'){closeSheet();openIndSettings(i);return}if(a==='d'){libSave(i);removeFromChart(i);toast('انحذف من الشارت (محفوظ في المكتبة)');sheetInd();return}if(e.target!==c)c.checked=!c.checked;i.on=c.checked;if(c.checked)S.hid[i.id]=false;save();dirty=true;legKey=''}}
+  for(const i of S.inds){const d=li(b,'<span class="g">'+i.name+(i.builtin?' <span style="font-size:11px;color:var(--mu)">(مدمج)</span>':'')+'</span><button class="btn" data-a="cfg" style="padding:8px 12px">⚙ إعدادات</button><input type="checkbox" '+(i.on?'checked':'')+'>',()=>{},false);
+    const c=d.querySelector('input');d.onclick=e=>{const a=e.target.dataset&&e.target.dataset.a;if(a==='cfg'){closeSheet();openIndSettings(i);return}if(e.target!==c)c.checked=!c.checked;i.on=c.checked;if(c.checked)S.hid[i.id]=false;save();dirty=true;legKey=''}}
   const lib=libGet().filter(x=>!S.inds.some(i=>i.id===x.id));
   if(lib.length){sec(b,'المكتبة المحفوظة (غير مضافة للشارت)');
     for(const x of lib){const d=li(b,'<span class="g">'+x.name+'</span><button class="btn on" data-a="a" style="padding:8px 12px">إضافة</button><button class="btn" data-a="x" style="padding:8px 12px;color:#ef5350">حذف نهائي</button>',()=>{},false);
@@ -1572,6 +1677,14 @@ function init(){
       else if(!i.builtin&&i.code)S.inds.push({id:i.id,name:i.name,code:i.code,params:i.params||{},on:i.on,builtin:false});
     }
   }
+  /* تحميل المؤشرات المحفوظة في المكتبة تلقائياً على الشارت عند الفتح */
+  try{
+    const lib=JSON.parse(localStorage.getItem('xt_lib')||'[]');
+    for(const x of lib){
+      if(!S.inds.some(i=>i.id===x.id)&&x.code)
+        S.inds.push({id:x.id,name:x.name,code:x.code,params:x.params||{},on:true,builtin:false});
+    }
+  }catch(e){}
   buildUI();resize();reset();loadDayOpen();
   addEventListener('resize',resize);
   new ResizeObserver(resize).observe($('stage'));
