@@ -359,6 +359,80 @@ for(const bx of last){
   const mid=(bx.hi+bx.lo)/2;
   ctx.line(bx.i,mid,end,mid,bx.bull?'rgba(38,166,154,0.5)':'rgba(239,83,80,0.5)',true)
 }`},
+ {id:'fp_smart',name:'Footprint ذكي (شموع قوية)',builtin:true,on:false,params:{volX:1.5,atrX:1.1,rows:6},code:`
+// ===== FOOTPRINT ذكي =====
+// يظهر فقط على شموع القوة: حجم عالٍ + نطاق واسع
+// يرسم صفوف Buy/Sell داخل الشمعة + POC (أعلى حجم بدائرة ذهبية)
+const n=bars.length;
+const va=ta.sma(bars.map(b=>b.v),20);
+const at=ta.atr(bars,14);
+const VOLX=+(params.volX)||1.5;
+const ATRX=+(params.atrX)||1.1;
+const ROWS=Math.max(3,Math.min(12,+(params.rows)||6));
+const fmtV=v=>v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?(v/1e3).toFixed(0)+'K':v.toFixed(0);
+
+for(let i=20;i<n;i++){
+  const b=bars[i];
+  if(!va[i]||!at[i])continue;
+  const rng=b.h-b.l;
+  if(b.v<va[i]*VOLX||rng<at[i]*ATRX)continue; // ← شرط القوة
+  const bull=b.c>=b.o;
+
+  // ===== بناء صفوف الـ Footprint =====
+  const rowH=rng/ROWS;
+  const rows=[];
+  for(let r=0;r<ROWS;r++)rows.push([0,0]); // [sell,buy]
+
+  const ks=Object.keys(b.lv||{});
+  if(ks.length){
+    // بيانات حقيقية من lv
+    for(const k of ks){
+      const prc=+k*(b.h-b.l<1?0.01:0.1); // تقدير السعر من المفتاح
+      const frac=Math.min(ROWS-1,Math.max(0,Math.floor((prc-b.l)/rowH)));
+      rows[frac][0]+=b.lv[k][0]; // sell
+      rows[frac][1]+=b.lv[k][1]; // buy
+    }
+  } else {
+    // توزيع تقريبي (بيانات تاريخية): bv أسفل الشمعة الصاعدة
+    for(let r=0;r<ROWS;r++){
+      const frac=(r+0.5)/ROWS;
+      const buyW=bull?(1-frac*0.6):(frac*0.6);
+      rows[r][0]=b.sv/ROWS*(1-buyW+0.5);
+      rows[r][1]=b.bv/ROWS*(buyW+0.5);
+    }
+  }
+
+  // إيجاد POC (أعلى إجمالي حجم)
+  let mx=0,poc=0;
+  for(let r=0;r<ROWS;r++){const t=rows[r][0]+rows[r][1];if(t>mx){mx=t;poc=r}}
+
+  // خلفية الشمعة
+  ctx.box(i,b.h,i+1,b.l,bull?'rgba(38,166,154,0.10)':'rgba(239,83,80,0.10)');
+
+  // رسم صفوف داخل الشمعة كـ boxes صغيرة
+  for(let r=0;r<ROWS;r++){
+    const pLo=b.l+r*rowH, pHi=pLo+rowH;
+    const sell=rows[r][0],buy=rows[r][1],tot=sell+buy;
+    if(!tot)continue;
+    const isPOC=r===poc;
+    // لون حسب الغلبة
+    const buyPct=buy/tot;
+    const col=isPOC?'rgba(255,213,79,0.22)':buyPct>0.6?'rgba(38,166,154,0.22)':buyPct<0.4?'rgba(239,83,80,0.22)':'rgba(150,150,150,0.12)';
+    ctx.box(i,pHi,i+1,pLo,col);
+    // دائرة ذهبية على POC
+    if(isPOC)ctx.circle(i,(pLo+pHi)/2,5,'rgba(255,213,79,0.85)','');
+  }
+
+  // نص أسفل/فوق الشمعة: Buy↑ Sell↓ Δ%
+  const delta=b.bv-b.sv;
+  const dPct=Math.round(delta/(b.v||1)*100);
+  const str=Math.min(99,Math.round(b.v/va[i]*100-100));
+  const lbl=(bull?'▲ ':'▼ ')+fmtV(b.bv)+'↑ '+fmtV(b.sv)+'↓  Δ'+(dPct>=0?'+':'')+dPct+'%';
+  const lbl2='V +'+str+'%  POC:'+b.l.toFixed(0+(rng<10?2:0));
+  ctx.label(i,bull?b.l:b.h,lbl,bull?'#26a69a':'#ef5350',bull?'down':'up');
+  ctx.label(i,bull?b.h:b.l,lbl2,'#b0bec5',bull?'up':'down');
+}
+`},
  {id:'abs',name:'امتصاص (Absorption) + إشارات',builtin:true,on:true,params:{volX:1.8,wick:0.35,rr:1.5},code:`
 // كرة عند القمة = مشترون محاصرون (بيع) | كرة عند القاع = بائعون محاصرون (شراء)
 const n=bars.length,va=ta.sma(bars.map(b=>b.v),20),at=ta.atr(bars,14);
