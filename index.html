@@ -452,74 +452,71 @@ for(let i=20;i<n;i++){const b=bars[i],rg=b.h-b.l;if(rg<=0||!va[i])continue;
   const sl=b.l-0.1*at[i];last={i,d:1,e:b.c,sl,tp:b.c+RR*(b.c-sl),s}}}
 if(last){ctx.line(last.i,last.e,n+6,last.e,'#fff',true);ctx.line(last.i,last.sl,n+6,last.sl,'#ff1744',true);ctx.line(last.i,last.tp,n+6,last.tp,'#00e676',true);
  ctx.table([[last.d>0?'Last: BUY':'Last: SELL',last.s+'%'],['Entry',last.e.toFixed(2)],['SL',last.sl.toFixed(2)],['TP',last.tp.toFixed(2)]])}`},
-{id:'smart_entry',name:'دخول ذكي 🎯',builtin:true,on:false,params:{swing:10,volRatio:1.4,atrSL:1.0,rr:2.0},code:`
+{id:'smart_entry',name:'دخول ذكي 🎯',builtin:true,on:false,params:{swing:10,atrSL:1.0,rr:2.0},code:`
 const n=bars.length;
 const at=ta.atr(bars,14);
 const va=ta.sma(bars.map(b=>b.v),20);
 const SW=Math.max(5,Math.min(30,+(params.swing)||10));
-const VR=+(params.volRatio)||1.4;
 const ATRSL=+(params.atrSL)||1.0;
 const RR=+(params.rr)||2.0;
-// كشف BOS + تأكيد Order Flow
-let last=null;
 const signals=[];
-for(let i=SW+2;i<n-1;i++){
+for(let i=SW+2;i<n;i++){
   const b=bars[i];
+  const prev=bars[i-1];
   if(!at[i]||!va[i])continue;
-  // إيجاد القمة والقاع السابقَين (Swing High/Low)
-  let swH=b.h,swL=b.l,swHi=i,swLi=i;
-  for(let j=i-1;j>=Math.max(0,i-SW);j--){
-    if(bars[j].h>swH){swH=bars[j].h;swHi=j;}
-    if(bars[j].l<swL){swL=bars[j].l;swLi=j;}
+  // إيجاد الـ Swing High/Low في النطاق السابق
+  let swH=0,swL=Infinity;
+  for(let j=i-SW;j<i-1;j++){
+    if(bars[j].h>swH) swH=bars[j].h;
+    if(bars[j].l<swL) swL=bars[j].l;
   }
-  // BOS صعودي: الشمعة تغلق فوق القمة + شراء مسيطر
-  const bullBOS=b.c>swH&&b.o<swH;
-  const buyFlow=b.bv>b.sv*VR;
-  // BOS هبوطي: الشمعة تغلق تحت القاع + بيع مسيطر
-  const bearBOS=b.c<swL&&b.o>swL;
-  const sellFlow=b.sv>b.bv*VR;
-  // تجنب الإشارات المتكررة (5 شموع فصل أدنى)
+  if(!swH||swL===Infinity)continue;
+  // BOS صعودي: السعر كان تحت القمة ثم كسرها وأغلق فوقها
+  const bullBOS=prev.h<=swH&&b.c>swH;
+  // BOS هبوطي: السعر كان فوق القاع ثم كسره وأغلق تحته
+  const bearBOS=prev.l>=swL&&b.c<swL;
+  // تأكيد الحجم: شمعة أكبر من المتوسط
+  const volOK=b.v>va[i]*0.8;
+  // تأكيد Order Flow (يعمل حتى لو bv/sv = 0)
+  const bull_flow=b.bv>=b.sv||b.c>b.o; // شراء مسيطر أو شمعة صاعدة
+  const bear_flow=b.sv>=b.bv||b.c<b.o; // بيع مسيطر أو شمعة هابطة
+  // فصل أدنى بين الإشارات
   const lastSig=signals.length?signals[signals.length-1]:null;
-  if(lastSig&&i-lastSig.i<5)continue;
-  if(bullBOS&&buyFlow){
-    // هدف BUY: القمة التالية — نبحث أعلى نقطة في النطاق الأمامي
-    let tp=b.h;
-    for(let j=i+1;j<Math.min(n,i+SW*2);j++) tp=Math.max(tp,bars[j].h);
-    const sl=b.l-at[i]*ATRSL;
+  if(lastSig&&i-lastSig.i<SW)continue;
+  if(bullBOS&&volOK&&bull_flow){
+    const sl=Math.min(b.l,swL)-at[i]*ATRSL;
     const risk=b.c-sl;
-    if(risk>0){
-      signals.push({i,d:1,e:b.c,sl,tp:b.c+risk*RR,swTp:tp});
-      last={i,d:1,e:b.c,sl,tp:b.c+risk*RR,swTp:tp,str:Math.min(99,Math.round(b.bv/(b.v||1)*100))};
+    if(risk>0&&risk<at[i]*8){
+      const tp=b.c+risk*RR;
+      const pct=Math.round(b.c/(b.v||1)*0+100*(b.c>b.o?1:0.5)); // placeholder
+      signals.push({i,d:1,e:b.c,sl,tp,swH,str:Math.round((b.c-b.o)/(b.h-b.l+0.0001)*100)});
     }
-  } else if(bearBOS&&sellFlow){
-    let tp=b.l;
-    for(let j=i+1;j<Math.min(n,i+SW*2);j++) tp=Math.min(tp,bars[j].l);
-    const sl=b.h+at[i]*ATRSL;
+  } else if(bearBOS&&volOK&&bear_flow){
+    const sl=Math.max(b.h,swH)+at[i]*ATRSL;
     const risk=sl-b.c;
-    if(risk>0){
-      signals.push({i,d:-1,e:b.c,sl,tp:b.c-risk*RR,swTp:tp});
-      last={i,d:-1,e:b.c,sl,tp:b.c-risk*RR,swTp:tp,str:Math.min(99,Math.round(b.sv/(b.v||1)*100))};
+    if(risk>0&&risk<at[i]*8){
+      const tp=b.c-risk*RR;
+      signals.push({i,d:-1,e:b.c,sl,tp,swL,str:Math.round((b.o-b.c)/(b.h-b.l+0.0001)*100)});
     }
   }
 }
-// رسم الإشارات
-for(const sg of signals){
+// رسم جميع الإشارات
+for(let si=0;si<signals.length;si++){
+  const sg=signals[si];
   const bull=sg.d>0;
+  const isLast=si===signals.length-1;
+  const endI=isLast?n+5:(signals[si+1].i-1);
   const col=bull?'#00e676':'#ff1744';
-  // علامة الدخول
-  ctx.label(sg.i,bull?sg.e:sg.e,(bull?'🟢 BUY':'🔴 SELL'),col,bull?'down':'up');
-  // خط الهدف + SL + Entry من نقطة الإشارة حتى نهاية الشارت
-  const end=signals.length?signals[signals.length-1].i===sg.i:false;
-  if(end||sg===signals[signals.length-1]){
-    ctx.line(sg.i,sg.e,n+4,sg.e,'rgba(255,255,255,0.4)',true);
-    ctx.line(sg.i,sg.sl,n+4,sg.sl,'rgba(255,23,68,0.7)',true);
-    ctx.line(sg.i,sg.tp,n+4,sg.tp,'rgba(0,230,118,0.7)',true);
-    // منطقة TP
-    ctx.box(sg.i,sg.tp,n+4,sg.e,bull?'rgba(0,230,118,0.06)':'rgba(255,23,68,0.06)');
-    // منطقة SL
-    ctx.box(sg.i,sg.e,n+4,sg.sl,bull?'rgba(255,23,68,0.06)':'rgba(0,230,118,0.06)');
-    // جدول ملخص
-    ctx.table([[bull?'🟢 BUY':'🔴 SELL',sg.str+'% BUF'],['دخول',sg.e.toFixed(2)],['SL',sg.sl.toFixed(2)],['TP ×'+RR,sg.tp.toFixed(2)]]);
+  // Label الإشارة
+  ctx.label(sg.i,bull?sg.sl:sg.sl,bull?'🟢 BUY →'+sg.tp.toFixed(1):'🔴 SELL →'+sg.tp.toFixed(1),col,bull?'down':'up');
+  // خطوط فقط للإشارة الأخيرة
+  if(isLast){
+    ctx.line(sg.i,sg.e,endI,sg.e,'rgba(255,255,255,0.5)',true);
+    ctx.line(sg.i,sg.sl,endI,sg.sl,'rgba(255,23,68,0.8)',true);
+    ctx.line(sg.i,sg.tp,endI,sg.tp,'rgba(0,230,118,0.8)',true);
+    ctx.box(sg.i,sg.tp,endI,sg.e,bull?'rgba(0,230,118,0.07)':'rgba(255,23,68,0.07)');
+    ctx.box(sg.i,sg.e,endI,sg.sl,bull?'rgba(255,23,68,0.07)':'rgba(0,230,118,0.07)');
+    ctx.table([[bull?'🟢 آخر إشارة: BUY':'🔴 آخر إشارة: SELL','R:R × '+RR],['دخول',sg.e.toFixed(2)],['SL',sg.sl.toFixed(2)],['TP',sg.tp.toFixed(2)]]);
   }
 }
 `}
