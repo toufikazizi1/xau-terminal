@@ -1096,24 +1096,23 @@ function calcSMC(B){
     if(moveDn&&c.c>=c.o){ob.push({i,top:c.h,bot:c.o,bull:true})}  // bearish OB
     else if(moveUp&&c.c<=c.o){ob.push({i,top:c.o,bot:c.l,bull:false})} // bullish OB
   }
-  // سحب السيولة: قمم/قيعان اختُرقت (stop hunt)
-  const lookback=Math.min(20,n);
-  for(let i=lookback;i<n;i++){
-    // قمة بارزة
-    let isSwH=true,isSwL=true;
-    for(let k=1;k<=5;k++){if(i-k<0)break;if(B[i-k].h>=B[i].h)isSwH=false;if(B[i-k].l<=B[i].l)isSwL=false}
-    for(let k=1;k<=5&&(isSwH||isSwL);k++){if(i+k>=n)break;if(B[i+k].h>B[i].h)isSwH=false;if(B[i+k].l<B[i].l)isSwL=false}
-    if(isSwH){
-      // هل اختُرقت بعدها؟
-      let swept=false;
-      for(let j=i+1;j<Math.min(i+30,n);j++){if(B[j].h>B[i].h){swept=true;break}}
-      if(swept)liq.push({i,p:B[i].h,bull:true})
+  // سحب السيولة: الشمعة تخترق قمة/قاع سابق وتغلق راجعة (فوري)
+  const SW=10;
+  for(let i=SW+1;i<n;i++){
+    const b=B[i];
+    let swH=0,swL=Infinity;
+    for(let j=i-SW;j<i-1;j++){
+      if(B[j].h>swH)swH=B[j].h;
+      if(B[j].l<swL)swL=B[j].l;
     }
-    if(isSwL){
-      let swept=false;
-      for(let j=i+1;j<Math.min(i+30,n);j++){if(B[j].l<B[i].l){swept=true;break}}
-      if(swept)liq.push({i,p:B[i].l,bull:false})
-    }
+    if(!swH||swL===Infinity)continue;
+    const body=Math.abs(b.c-b.o)||0.0001;
+    const upperWick=b.h-Math.max(b.c,b.o);
+    const lowerWick=Math.min(b.c,b.o)-b.l;
+    // سحب علوي: ظل فوقي اخترق القمة + أغلق تحتها
+    if(b.h>swH&&b.c<swH&&upperWick>body)liq.push({i,p:b.h,bull:false});
+    // سحب سفلي: ظل سفلي اخترق القاع + أغلق فوقه
+    if(b.l<swL&&b.c>swL&&lowerWick>body)liq.push({i,p:b.l,bull:true});
   }
   // كسر الهيكل BOS
   for(let i=10;i<n;i++){
