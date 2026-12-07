@@ -520,6 +520,63 @@ for(let si=0;si<signals.length;si++){
   }
 }
 `}
+,{id:'squeeze_breakout',name:'ضغط واختراق 💥',builtin:true,on:false,params:{squeeze:20,atr_mult:0.5,vol_mult:1.2},code:`
+// ضغط واختراق — يكتشف تضييق السوق ثم يرسم اتجاه الاختراق
+const n=bars.length;
+const SQ=Math.max(10,Math.min(50,+(params.squeeze)||20));
+const AM=+(params.atr_mult)||0.5;
+const VM=+(params.vol_mult)||1.2;
+const atr=ta.atr(bars,14);
+const vol_ma=ta.sma(bars.map(b=>b.v),SQ);
+// نحسب متوسط ATR للـ squeeze bars السابقة
+const atr_ma=ta.sma(atr,SQ);
+const zones=[];
+let inSqueeze=false;
+let sqStart=-1;
+let sqHigh=-Infinity,sqLow=Infinity;
+for(let i=SQ+2;i<n;i++){
+  if(!atr[i]||!atr_ma[i]||!vol_ma[i])continue;
+  const compressed=atr[i]<atr_ma[i]*AM*2;
+  if(compressed){
+    if(!inSqueeze){inSqueeze=true;sqStart=i;sqHigh=bars[i].h;sqLow=bars[i].l;}
+    else{if(bars[i].h>sqHigh)sqHigh=bars[i].h;if(bars[i].l<sqLow)sqLow=bars[i].l;}
+  } else if(inSqueeze){
+    // خرج من الضغط — اكتشف الاتجاه
+    const len=i-sqStart;
+    if(len>=3){
+      const b=bars[i];
+      const bull=b.c>sqHigh;
+      const bear=b.c<sqLow;
+      const volOK=b.v>vol_ma[i]*VM;
+      if((bull||bear)&&volOK){
+        zones.push({sqStart,sqEnd:i-1,i,sqHigh,sqLow,bull:bull&&!bear});
+      }
+    }
+    inSqueeze=false;sqHigh=-Infinity;sqLow=Infinity;
+  }
+}
+// ارسم آخر 5 مناطق ضغط مع اختراقاتها
+const show=zones.slice(-5);
+for(const z of show){
+  const col=z.bull?'rgba(0,230,118,0.12)':'rgba(255,23,68,0.12)';
+  const colB=z.bull?'#00e676':'#ff1744';
+  // منطقة الضغط (مستطيل)
+  ctx.box(z.sqStart,z.sqHigh,z.sqEnd,z.sqLow,col);
+  // خطوط حدود الضغط
+  ctx.line(z.sqStart,z.sqHigh,z.sqEnd,z.sqHigh,'rgba(255,255,255,0.3)',true);
+  ctx.line(z.sqStart,z.sqLow,z.sqEnd,z.sqLow,'rgba(255,255,255,0.3)',true);
+  // إشارة الاختراق
+  ctx.label(z.i,z.bull?z.sqLow:z.sqHigh,z.bull?'💥 اختراق صاعد':'💥 اختراق نازل',colB,z.bull?'down':'up');
+}
+// الضغط الحالي (إن وجد)
+if(inSqueeze&&n-sqStart>=3){
+  ctx.box(sqStart,sqHigh,n-1,sqLow,'rgba(255,235,59,0.08)');
+  ctx.line(sqStart,sqHigh,n-1,sqHigh,'rgba(255,235,59,0.5)',true);
+  ctx.line(sqStart,sqLow,n-1,sqLow,'rgba(255,235,59,0.5)',true);
+  ctx.label(n-1,(sqHigh+sqLow)/2,'⏳ ضغط جارٍ...','#ffeb3b','up');
+  ctx.table([['⏳ الضغط الحالي','جارٍ'],['أعلى النطاق',sqHigh.toFixed(2)],['أدنى النطاق',sqLow.toFixed(2)],['الفرق',(sqHigh-sqLow).toFixed(2)]]);
+}
+`}
 ];
 const TEMPLATE=`// bars[i] = {t,o,h,l,c,v,bv,sv}   (bv/sv = حجم شراء/بيع عدواني)
 // ctx.plot(vals,'#ff0',2)           خط على الشارت (مصفوفة بنفس طول bars)
