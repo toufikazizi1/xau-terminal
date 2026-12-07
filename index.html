@@ -1171,8 +1171,6 @@ function drawSMC(){
     const col=c.bos.col;
     for(const b of smc.bos.filter(b=>b.i>=i0&&b.i<=i1).slice(-8)){
       const x=xOf(b.i),y=yOf(b.p);
-      cx.strokeStyle=b.bull?col:'#ef5350';cx.lineWidth=2;
-      cx.beginPath();cx.moveTo(0,y);cx.lineTo(x,y);cx.stroke();
       const lbl='كسر هيكل '+(b.bull?'↑':'↓');
       const tw=cx.measureText(lbl).width+10;
       cx.fillStyle=b.bull?hexA(col,0.85):'rgba(239,83,80,0.85)';
