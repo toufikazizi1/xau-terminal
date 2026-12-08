@@ -614,7 +614,7 @@ function addTrade(t,p,sz,buy){
   const lvl=p;if(sz>0&&midHL&&!S.demo&&Date.now()-lastBook<2500)p=midHL; // الشمعة تُبنى من منتصف الدفتر (مثل MT5) لا من سعر الصفقة المتذبذب بين العرض والطلب
   const n0=S.bars.length,wasEnd=S.right>=n0-1+2;
   fillTo(t,p);
-  if(wasEnd&&S.bars.length>n0)S.right+=S.bars.length-n0;
+  if(wasEnd&&S.bars.length>n0){S.right+=S.bars.length-n0;S.right=Math.round(S.right);}
   const b=S.bars[S.bars.length-1];
   if(b.v===0&&b.o===b.c&&b.h===b.l){b.o=b.h=b.l=b.c=p}
   b.c=p;if(p>b.h)b.h=p;if(p<b.l)b.l=p;lastTick=Date.now();
@@ -780,7 +780,7 @@ function startGoldSpotPolling(tok){
 }
 let ws=null,gotTimer=null,pingT=null,lastMsg=Date.now();
 setInterval(()=>{if(!S.demo&&ws&&Date.now()-lastMsg>20000){lastMsg=Date.now();connect()}},5000);
-setInterval(()=>{if(!S.demo&&S.bars.length){const n0=S.bars.length,wasEnd=S.right>=n0-1+2;fillTo(Date.now(),S.bars[n0-1].c);if(wasEnd&&S.bars.length>n0)S.right+=S.bars.length-n0;dirty=true}},1000);
+setInterval(()=>{if(!S.demo&&S.bars.length){const n0=S.bars.length,wasEnd=S.right>=n0-1+2;fillTo(Date.now(),S.bars[n0-1].c);if(wasEnd&&S.bars.length>n0){S.right+=S.bars.length-n0;S.right=Math.round(S.right);}dirty=true}},1000);
 function setStatus(k,t){$('dot').className=k;$('stxt').textContent=t}
 function connect(){
   const tok=S.tok;
@@ -862,7 +862,7 @@ function reset(){
   if(S.demo){startDemo(false)}else{connect();loadHistory()}
   goLast();dirty=true;
 }
-function goLast(){S.right=S.bars.length-1+6}
+function goLast(){S.right=Math.round(S.bars.length-1+6)}
 
 /* ================= مشغّل المؤشرات ================= */
 let runErr={};
