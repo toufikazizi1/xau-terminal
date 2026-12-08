@@ -706,7 +706,7 @@ async function loadHistory(){
     for(let i=1;i<out.length;i++){const c=out[i],pc=out[i-1].c;if(!(c.lv&&Object.keys(c.lv).length)){c.o=pc;if(c.h<pc)c.h=pc;if(c.l>pc)c.l=pc;if(c.c>c.h)c.h=c.c;if(c.c<c.l)c.l=c.c}}
     mergeFlow(out);
     setTimeout(()=>{if(tok===S.tok&&!S.demo&&$('stxt').textContent.indexOf('OKX')<0&&$('stxt').textContent.indexOf('مباشر')===0)$('stxt').textContent+=' · '+(S.altSrc?S.altSrc+' ✓'+(S.bnFill||0):'مصدر ثانٍ ✗')},400);
-    if(out.length){const live=S.bars.filter(b=>b.t>out[out.length-1].t);S.bars=out.concat(live);S.gotData=true;goLast();dirty=true}
+    if(out.length){const wasAtEnd=!S.gotData||S.right>=S.bars.length-1+2;const live=S.bars.filter(b=>b.t>out[out.length-1].t);S.bars=out.concat(live);S.gotData=true;if(wasAtEnd)goLast();dirty=true}
   }catch(e){}
 }
 let lastTick=0,lastBk=0,midHL=0,lastBook=0,offOK=false,lastHL=0,hlPx=0,bkPx=0,offs=0,xw=[];
@@ -862,7 +862,13 @@ function reset(){
   if(S.demo){startDemo(false)}else{connect();loadHistory()}
   goLast();dirty=true;
 }
-function goLast(){S.right=Math.round(S.bars.length-1+6)}
+function goLast(){
+  // ابحث عن آخر شمعة غير فارغة
+  const B=S.bars;
+  let last=B.length-1;
+  for(let i=B.length-1;i>=0;i--){if(!B[i].flat){last=i;break}}
+  S.right=last+6;
+}
 
 /* ================= مشغّل المؤشرات ================= */
 let runErr={};
