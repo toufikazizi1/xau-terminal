@@ -785,7 +785,7 @@ async function loadHistory(){
     for(let i=1;i<out.length;i++){const c=out[i],pc=out[i-1].c;if(!(c.lv&&Object.keys(c.lv).length)){c.o=pc;if(c.h<pc)c.h=pc;if(c.l>pc)c.l=pc;if(c.c>c.h)c.h=c.c;if(c.c<c.l)c.l=c.c}}
     mergeFlow(out);
     setTimeout(()=>{if(tok===S.tok&&!S.demo&&$('stxt').textContent.indexOf('OKX')<0&&$('stxt').textContent.indexOf('مباشر')===0)$('stxt').textContent+=' · '+(S.altSrc?S.altSrc+' ✓'+(S.bnFill||0):'مصدر ثانٍ ✗')},400);
-    if(out.length){const live=S.bars.filter(b=>b.t>out[out.length-1].t);S.bars=normalizeBars(out.concat(live),ms);S.gotData=true;goLast();dirty=true}
+    if(out.length){const live=S.bars.filter(b=>b.t>out[out.length-1].t);S.bars=out.concat(live);S.gotData=true;goLast();dirty=true}
   }catch(e){}
 }
 let lastTick=0,lastBk=0,midHL=0,lastBook=0,offOK=false,lastHL=0,hlPx=0,bkPx=0,offs=0,xw=[];
@@ -977,7 +977,6 @@ function resize(){
   fitScale();DPR=window.devicePixelRatio||1;const r=cv.getBoundingClientRect();
   W=r.width/UK;H=r.height/UK;cv.width=r.width*DPR;cv.height=r.height*DPR;cx.setTransform(DPR*UK,0,0,DPR*UK,0,0);dirty=true;
 }
-function setBarWidth(v){const pr=Math.max(1,(window.devicePixelRatio||1)*UK);S.barW=Math.max(1.5,Math.min(140,Math.round(v*pr)/pr))}
 function xOf(i){return plotW-(S.right-i)*S.barW}
 function iOfX(x){return S.right-(plotW-x)/S.barW}
 function yOf(p){return mainH*0.04+(yMax-p)/(yMax-yMin)*mainH*0.92}
@@ -1126,32 +1125,23 @@ function drawProfile(){
   }
 }
 function drawSeries(){
-  const B=S.bars,bw=S.barW,pr=DPR*UK;
+  const B=S.bars,bw=S.barW,body=Math.max(2,bw*0.82);
   if(S.ct==='line'){cx.beginPath();cx.strokeStyle='#2962ff';cx.lineWidth=1.6;let st=false;
     for(let i=i0;i<=i1;i++){const x=xOf(i),y=yOf(B[i].c);if(!st){cx.moveTo(x,y);st=true}else cx.lineTo(x,y)}cx.stroke();return}
   for(let i=i0;i<=i1;i++){
     const b=B[i],x=xOf(i),up=b.c>=b.o,col=up?GRN:RED;
     if(S.ct==='fp'&&bw>=46){drawFP(b,x,i);continue}
     cx.strokeStyle=col;cx.fillStyle=col;cx.lineWidth=1;
-    if(S.ct==='bar'){const arm=Math.max(1,Math.min(bw*0.32,6));cx.beginPath();cx.moveTo(x,yOf(b.h));cx.lineTo(x,yOf(b.l));cx.moveTo(x-arm,yOf(b.o));cx.lineTo(x,yOf(b.o));cx.moveTo(x,yOf(b.c));cx.lineTo(x+arm,yOf(b.c));cx.stroke();continue}
-    // ارسم الفتيلة كاملة أولاً من High إلى Low، ثم ضع الجسم فوقها كما في MT5.
-    const xd=Math.round(x*pr);
+    if(S.ct==='bar'){cx.lineWidth=Math.max(1,bw>=6?1.4:1);cx.beginPath();cx.moveTo(x,yOf(b.h));cx.lineTo(x,yOf(b.l));cx.moveTo(x-body/2,yOf(b.o));cx.lineTo(x,yOf(b.o));cx.moveTo(x,yOf(b.c));cx.lineTo(x+body/2,yOf(b.c));cx.stroke();continue}
+    // رسم الشموع بنفس خوارزمية Lightweight Charts (بكسلات الجهاز، أرقام صحيحة)
+    const pr=DPR*UK,xd=Math.round(x*pr);
+    let ww=Math.max(1,Math.min(Math.floor(pr),Math.floor(bw*pr)));
+    let bwd=lwcBodyW(bw,pr);if(bwd>=2&&ww%2!==bwd%2)bwd--;
     const yh=Math.round(yOf(b.h)*pr),yl=Math.round(yOf(b.l)*pr);
-    const yo=Math.round(yOf(b.o)*pr),yc=Math.round(yOf(b.c)*pr);
-    const wickTop=Math.min(yh,yl),wickBottom=Math.max(yh,yl);
-    const bodyTop=Math.min(yo,yc),bodyBottom=Math.max(yo,yc);
-    const maxBody=Math.max(1,Math.floor(Math.max(1,bw-1)*pr));
-    const bodyW=Math.max(1,Math.min(maxBody,Math.round(bw*0.70*pr)));
+    let yt=Math.round(yOf(Math.max(b.o,b.c))*pr),yb=Math.round(yOf(Math.min(b.o,b.c))*pr);if(yb<=yt)yb=yt+2;
     cx.save();cx.setTransform(1,0,0,1,0,0);
-    // فتيلة واحدة متصلة من أعلى High إلى أسفل Low؛ الجسم يغطي الجزء الواقع داخله.
-    cx.fillStyle=col;
-    cx.fillRect(xd,wickTop,1,Math.max(1,wickBottom-wickTop+1));
-    if(bodyBottom===bodyTop){
-      // Doji: جسم أفقي رفيع مع بقاء الفتيلة ظاهرة فوقه وتحته.
-      cx.fillRect(xd-Math.floor(bodyW/2),bodyTop,bodyW,1);
-    }else{
-      cx.fillRect(xd-Math.floor(bodyW/2),bodyTop,bodyW,Math.max(1,bodyBottom-bodyTop));
-    }
+    cx.fillRect(xd-Math.floor(ww/2),yh,ww,Math.max(1,yl-yh));
+    cx.fillRect(xd-Math.floor(bwd/2),yt,bwd,yb-yt);
     cx.restore();
   }
 }
@@ -1454,7 +1444,7 @@ cv.addEventListener('pointerdown',e=>{
 cv.addEventListener('pointermove',e=>{
   const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)/UK,y=(e.clientY-r.top)/UK;
   if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,{x,y});
-  if(pinch&&ptrs.size===2){const a=[...ptrs.values()];const d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);setBarWidth(pinch.bw*d/pinch.d);moved=99;dirty=true;return}
+  if(pinch&&ptrs.size===2){const a=[...ptrs.values()];const d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);S.barW=Math.max(1.5,Math.min(140,pinch.bw*d/pinch.d));moved=99;dirty=true;return}
   if(S.dragIdx>=0&&S.bars.length){
     const d=S.drawings[S.dragIdx];if(d){
       const ms=tfMs(),t0=S.bars[0].t;
@@ -1492,7 +1482,7 @@ cv.addEventListener('wheel',e=>{
   e.preventDefault();const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)/UK;
   const iAt=iOfX(x);
   if(x>plotW){S.yZoom=Math.max(0.15,Math.min(8,S.yZoom*(e.deltaY>0?1.1:0.9)))}
-  else{setBarWidth(S.barW*(e.deltaY>0?0.9:1.1));S.right=iAt+(plotW-x)/S.barW}
+  else{S.barW=Math.max(1.5,Math.min(140,S.barW*(e.deltaY>0?0.9:1.1)));S.right=iAt+(plotW-x)/S.barW}
   dirty=true;
 },{passive:false});
 function hitDrawing(x,y){
@@ -1603,36 +1593,7 @@ const BASES=[[2592000,'1M'],[604800,'1w'],[259200,'3d'],[86400,'1d'],[43200,'12h
 function baseFor(tf){for(const b of BASES)if(b[0]<=tf&&tf%b[0]===0)return b;return null}
 const WK0=345600000;
 function bucketT(t,ms){return ms===604800000?Math.floor((t-WK0)/ms)*ms+WK0:Math.floor(t/ms)*ms}
-// توحيد سلسلة الشموع زمنياً: شمعة واحدة لكل فترة، دون فجوات أو تكرار.
-function normalizeBars(input,ms){
-  if(!input||!input.length)return [];
-  const map=new Map();
-  for(const src of input){
-    if(!src||!Number.isFinite(+src.t)||![src.o,src.h,src.l,src.c].every(Number.isFinite))continue;
-    const t=bucketT(+src.t,ms),b=map.get(t);
-    if(!b){map.set(t,{...src,t,lv:src.lv||{}});continue}
-    b.h=Math.max(b.h,src.h);b.l=Math.min(b.l,src.l);b.c=src.c;
-    b.v=(b.v||0)+(src.v||0);b.bv=(b.bv||0)+(src.bv||0);b.sv=(b.sv||0)+(src.sv||0);
-    if(src.lv)for(const [k,v] of Object.entries(src.lv)){const z=b.lv[k]||(b.lv[k]=[0,0]);z[0]+=v[0]||0;z[1]+=v[1]||0}
-    b.est=b.est&&!!src.est;
-  }
-  const sorted=[...map.values()].sort((a,b)=>a.t-b.t),out=[];
-  for(const b of sorted){
-    const prev=out[out.length-1];
-    if(prev){
-      let t=prev.t+ms,guard=0;
-      while(t<b.t&&guard++<8000){const flat=newBar(t,prev.c);flat.est=true;flat.flat=true;out.push(flat);t+=ms}
-      if(t!==b.t)continue;
-      if(b.t<=prev.t)continue;
-      if(b.o!==prev.c&&!Object.keys(b.lv||{}).length)b.o=prev.c;
-      if(b.h<b.o)b.h=b.o;if(b.h<b.c)b.h=b.c;
-      if(b.l>b.o)b.l=b.o;if(b.l>b.c)b.l=b.c;
-    }
-    out.push(b);
-  }
-  return out.slice(-8000);
-}
-function aggregate(arr,ms){arr=[...arr].sort((a,b)=>a.t-b.t);const out=[];let cur=null;for(const c of arr){const bt=bucketT(c.t,ms);
+function aggregate(arr,ms){const out=[];let cur=null;for(const c of arr){const bt=bucketT(c.t,ms);
   if(!cur||cur.t!==bt){cur={t:bt,o:c.o,h:c.h,l:c.l,c:c.c,v:c.v,bv:c.bv,sv:c.sv,lv:{},est:true};out.push(cur)}
   else{if(c.h>cur.h)cur.h=c.h;if(c.l<cur.l)cur.l=c.l;cur.c=c.c;cur.v+=c.v;cur.bv+=c.bv;cur.sv+=c.sv}}return out}
 S.tfs=(()=>{try{const a=JSON.parse(localStorage.getItem('xt_tfs')||'null');if(Array.isArray(a)&&a.length)return a}catch(e){}return[10,30,60,300,900,3600,14400,86400]})();
@@ -1693,7 +1654,7 @@ function sheetSym(){openSheet('الرمز',b=>{
   inp.oninput=fill;fill();
 })}
 function sheetType(){openSheet('نوع الرسم البياني',b=>{
-  for(const k of['candle','bar','line','fp'])li(b,'<span class="g">'+CTN[k]+'</span>',()=>{S.ct=k;if(k==='fp'&&S.barW<70){setBarWidth(80)}save();dirty=true;closeSheet();if(k==='fp')toast('Footprint: كبّر الزوم لرؤية الأرقام')},S.ct===k)})}
+  for(const k of['candle','bar','line','fp'])li(b,'<span class="g">'+CTN[k]+'</span>',()=>{S.ct=k;if(k==='fp'&&S.barW<70){S.barW=80}save();dirty=true;closeSheet();if(k==='fp')toast('Footprint: كبّر الزوم لرؤية الأرقام')},S.ct===k)})}
 function sheetDraw(){openSheet('أدوات الرسم',b=>{
   sec(b,'الأشكال الهندسية والقياس');
   const g=grid(b);
@@ -1777,7 +1738,7 @@ function sheetMore(){openSheet('إعدادات الشارت',b=>{
   tile(g,'candles','نوع الرسم: '+CTN[S.ct],()=>{closeSheet();sheetType()});
   tile(g,'info',S.demoPref?'إيقاف الوضع التجريبي':'تشغيل الوضع التجريبي',()=>{S.demoPref=!S.demoPref;closeSheet();reset()});
   tile(g,'plus','ملء الشاشة',()=>{closeSheet();const d=document.documentElement;if(!document.fullscreenElement)(d.requestFullscreen||d.webkitRequestFullscreen||function(){}).call(d);else document.exitFullscreen()});
-  tile(g,'ind','آخر شمعة + إعادة الزوم',()=>{closeSheet();S.yZoom=1;S.yOff=0;setBarWidth(10);goLast();dirty=true});
+  tile(g,'ind','آخر شمعة + إعادة الزوم',()=>{closeSheet();S.yZoom=1;S.yOff=0;S.barW=10;goLast();dirty=true});
 })}
 function sheetAlerts(){openSheet('التنبيهات',b=>{
   const inp=document.createElement('input');inp.type='number';inp.step='any';inp.value=S.bars.length?S.bars[S.bars.length-1].c.toFixed(S.sym.dec):'';inp.placeholder='السعر';b.appendChild(inp);
@@ -1969,9 +1930,9 @@ function buildUI(){
   $('tbMore').onclick=sheetMore;$('tbMenu').onclick=sheetMenu;$('tbInd').onclick=sheetInd;$('tbDraw').onclick=sheetDraw;
   $('tfChip').onclick=sheetTF;$('symChip2').onclick=sheetSym;$('symChip').onclick=sheetSym;
   // أزرار الزووم
-  $('zIn').onclick=()=>{const cx=plotW/2;const iAt=iOfX(cx);setBarWidth(S.barW*1.25);S.right=iAt+(plotW-cx)/S.barW;dirty=true};
-  $('zOut').onclick=()=>{const cx=plotW/2;const iAt=iOfX(cx);setBarWidth(S.barW*0.8);S.right=iAt+(plotW-cx)/S.barW;dirty=true};
-  $('zReset').onclick=()=>{setBarWidth(9);S.yZoom=1;S.yOff=0;goLast();dirty=true};
+  $('zIn').onclick=()=>{const cx=plotW/2;const iAt=iOfX(cx);S.barW=Math.min(140,S.barW*1.25);S.right=iAt+(plotW-cx)/S.barW;dirty=true};
+  $('zOut').onclick=()=>{const cx=plotW/2;const iAt=iOfX(cx);S.barW=Math.max(1.5,S.barW*0.8);S.right=iAt+(plotW-cx)/S.barW;dirty=true};
+  $('zReset').onclick=()=>{S.barW=9;S.yZoom=1;S.yOff=0;goLast();dirty=true};
   const nb=document.querySelectorAll('#nav button');
   const nv=[['list','قائمة المراقبة'],['candles','رسوم بيانية'],['ind','المؤشرات'],['burger','القائمة']];
   nb.forEach((b,i)=>{b.innerHTML=svg(nv[i][0])+'<span>'+nv[i][1]+'</span>';b.onclick=()=>showView(b.dataset.v)});
