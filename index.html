@@ -1126,23 +1126,31 @@ function drawProfile(){
   }
 }
 function drawSeries(){
-  const B=S.bars,bw=S.barW,body=Math.max(2,bw*0.82);
+  const B=S.bars,bw=S.barW,pr=DPR*UK;
   if(S.ct==='line'){cx.beginPath();cx.strokeStyle='#2962ff';cx.lineWidth=1.6;let st=false;
     for(let i=i0;i<=i1;i++){const x=xOf(i),y=yOf(B[i].c);if(!st){cx.moveTo(x,y);st=true}else cx.lineTo(x,y)}cx.stroke();return}
   for(let i=i0;i<=i1;i++){
     const b=B[i],x=xOf(i),up=b.c>=b.o,col=up?GRN:RED;
     if(S.ct==='fp'&&bw>=46){drawFP(b,x,i);continue}
     cx.strokeStyle=col;cx.fillStyle=col;cx.lineWidth=1;
-    if(S.ct==='bar'){cx.lineWidth=Math.max(1,bw>=6?1.4:1);cx.beginPath();cx.moveTo(x,yOf(b.h));cx.lineTo(x,yOf(b.l));cx.moveTo(x-body/2,yOf(b.o));cx.lineTo(x,yOf(b.o));cx.moveTo(x,yOf(b.c));cx.lineTo(x+body/2,yOf(b.c));cx.stroke();continue}
-    // رسم الشموع بنفس خوارزمية Lightweight Charts (بكسلات الجهاز، أرقام صحيحة)
-    const pr=DPR*UK,xd=Math.round(x*pr);
-    let ww=Math.max(1,Math.min(Math.floor(pr),Math.floor(bw*pr)));
-    let bwd=lwcBodyW(bw,pr);if(bwd>=2&&ww%2!==bwd%2)bwd--;
+    if(S.ct==='bar'){const arm=Math.max(1,Math.min(bw*0.32,6));cx.beginPath();cx.moveTo(x,yOf(b.h));cx.lineTo(x,yOf(b.l));cx.moveTo(x-arm,yOf(b.o));cx.lineTo(x,yOf(b.o));cx.moveTo(x,yOf(b.c));cx.lineTo(x+arm,yOf(b.c));cx.stroke();continue}
+    // كل شمعة لها مركز ثابت وفاصل موحد، والذيل يرسم كخط مستقل عن الجسم.
+    const xd=Math.round(x*pr);
     const yh=Math.round(yOf(b.h)*pr),yl=Math.round(yOf(b.l)*pr);
-    let yt=Math.round(yOf(Math.max(b.o,b.c))*pr),yb=Math.round(yOf(Math.min(b.o,b.c))*pr);if(yb<=yt)yb=yt+2;
+    const yo=Math.round(yOf(b.o)*pr),yc=Math.round(yOf(b.c)*pr);
+    const bodyTop=Math.min(yo,yc),bodyBottom=Math.max(yo,yc);
+    const maxBody=Math.max(1,Math.floor(Math.max(1,bw-1)*pr));
+    const bodyW=Math.max(1,Math.min(maxBody,Math.round(bw*0.72*pr)));
     cx.save();cx.setTransform(1,0,0,1,0,0);
-    cx.fillRect(xd-Math.floor(ww/2),yh,ww,Math.max(1,yl-yh));
-    cx.fillRect(xd-Math.floor(bwd/2),yt,bwd,yb-yt);
+    // الذيل العلوي والسفلي يظهران حتى عندما يكون جسم الشمعة صغيراً.
+    cx.fillRect(xd,yh,1,Math.max(1,bodyTop-yh));
+    cx.fillRect(xd,Math.max(bodyBottom,yh),1,Math.max(1,yl-Math.max(bodyBottom,yh)));
+    if(bodyBottom===bodyTop){
+      // شمعة دوجي: خط أفقي واضح بدلاً من مستطيل مصطنع.
+      cx.fillRect(xd-Math.floor(bodyW/2),bodyTop,bodyW,1);
+    }else{
+      cx.fillRect(xd-Math.floor(bodyW/2),bodyTop,bodyW,Math.max(1,bodyBottom-bodyTop));
+    }
     cx.restore();
   }
 }
