@@ -577,7 +577,7 @@ if(inSqueeze&&n-sqStart>=3){
   ctx.table([['⏳ الضغط الحالي','جارٍ'],['أعلى النطاق',sqHigh.toFixed(2)],['أدنى النطاق',sqLow.toFixed(2)],['الفرق',(sqHigh-sqLow).toFixed(2)]]);
 }
 `},
-{id:'smart_confluence',name:'التقاء ذكي 🎯 (5 شروط)',builtin:true,on:false,params:{look:30,min:3,vol_mult:1.5,show:40,min_range:3,room:6,room_atr:2},code:`
+{id:'smart_confluence',name:'التقاء ذكي 🎯 (5 شروط)',builtin:true,on:false,params:{look:30,min:2,vol_mult:1.3,show:40,min_range:2,room:4,room_atr:1.5},code:`
 const n=bars.length;
 const LK=Math.max(5,+(params.look)||20);
 const MIN=Math.max(1,Math.min(5,+(params.min)||3));
