@@ -18,8 +18,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:14px -a
 .view{display:none;flex:1;min-width:0;min-height:0;flex-direction:column}
 .view.on{display:flex}
 #stage{flex:1;position:relative;min-height:0;touch-action:none;direction:ltr;background:#0e0e10}
-#tvCandles{position:absolute;left:0;top:0;z-index:0;pointer-events:none;overflow:hidden}
-#cv{position:absolute;inset:0;z-index:1;width:100%;height:100%;touch-action:none;background:transparent}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #hdr{position:absolute;top:4px;left:8px;right:70px;pointer-events:none;direction:ltr;text-align:left}
 #hdr>*{pointer-events:auto}
 .hrow{display:flex;align-items:center;gap:8px}
@@ -122,7 +121,6 @@ html.wide #sheet{left:50%;right:auto;width:560px;transform:translateX(-50%);anim
  <div id="views">
   <section class="view on" id="vChart">
    <div id="stage">
-    <div id="tvCandles" aria-hidden="true"></div>
     <canvas id="cv"></canvas>
     <div id="hdr">
       <div class="hrow"><button id="symChip"></button><span id="dot"></span><span id="stxt"></span></div>
@@ -180,7 +178,6 @@ html.wide #sheet{left:50%;right:auto;width:560px;transform:translateX(-50%);anim
   </div>
 </div></div>
 
-<script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <script>
 'use strict';
 let UK=1;
@@ -208,27 +205,6 @@ function symIco(y,px){
   const t=id.length>4?id.slice(0,3):id;
   return '<span class="si" style="width:'+px+'px;height:'+px+'px;font-size:'+Math.round(px*(t.length>3?.28:.34))+'px;background:'+bg+'"><span>'+t+'</span><img loading="lazy" referrerpolicy="no-referrer" src="'+src+'" onload="this.parentNode.classList.add(\'ok\');'+(stock?"this.parentNode.style.background=\'#fff\'":'')+'" onerror="this.remove()"></span>'}
 const cv=$('cv'),cx=cv.getContext('2d');
-let tvChart=null,tvCandleSeries=null,tvChartReady=false,tvDataKey="";
-function initTVChart(){
-  if(tvChart||!window.LightweightCharts)return;
-  const host=$('tvCandles');
-  tvChart=LightweightCharts.createChart(host,{width:Math.max(1,plotW||host.clientWidth||300),height:Math.max(1,mainH||host.clientHeight||300),layout:{background:{type:'solid',color:'rgba(19,23,34,0)'},textColor:'rgba(0,0,0,0)',fontFamily:'Arial,sans-serif'},grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{visible:false,borderVisible:false,autoScale:true,scaleMargins:{top:.04,bottom:.04}},leftPriceScale:{visible:false},timeScale:{visible:false,borderVisible:false,barSpacing:S.barW||9,rightOffset:0,lockVisibleTimeRangeOnResize:true},crosshair:{vertLine:{visible:false},horzLine:{visible:false}},handleScroll:false,handleScale:false});
-  tvCandleSeries=tvChart.addCandlestickSeries({upColor:GRN,downColor:RED,borderUpColor:GRN,borderDownColor:RED,wickUpColor:GRN,wickDownColor:RED,priceLineVisible:false,lastValueVisible:false,priceFormat:{type:'price',precision:S.sym.dec,minMove:S.sym.step}});
-  tvChartReady=true;tvDataKey='';
-}
-function syncTVChart(){
-  if(!tvChartReady)initTVChart();
-  if(!tvChartReady)return;
-  const host=$('tvCandles');host.style.width=Math.max(1,plotW)+'px';host.style.height=Math.max(1,mainH)+'px';
-  tvChart.applyOptions({width:Math.max(1,plotW),height:Math.max(1,mainH),timeScale:{barSpacing:S.barW,rightOffset:0}});
-  const B=S.bars;
-  const key=[S.sym.id,S.tf,B.length,B.length?B[0].t:0,B.length?B[B.length-1].t:0,B.length?B[B.length-1].o:0,B.length?B[B.length-1].h:0,B.length?B[B.length-1].l:0,B.length?B[B.length-1].c:0].join('|');
-  if(key!==tvDataKey){
-    const seen=new Map();for(const b of B){if(!Number.isFinite(b.t)||![b.o,b.h,b.l,b.c].every(Number.isFinite)||b.h<Math.max(b.o,b.c,b.l)||b.l>Math.min(b.o,b.c,b.h))continue;seen.set(Math.floor(b.t/1000),{time:Math.floor(b.t/1000),open:b.o,high:b.h,low:b.l,close:b.c});}
-    const data=[...seen.values()].sort((a,b)=>a.time-b.time);tvCandleSeries.setData(data);tvDataKey=key;
-  }
-  if(B.length){const from=Math.max(0,S.right-plotW/Math.max(1,S.barW));tvChart.timeScale().setVisibleLogicalRange({from,to:Math.max(from+1,S.right)});}
-}
 
 /* ================= الحالة ================= */
 const S={
@@ -1002,10 +978,10 @@ function resize(){
   W=r.width/UK;H=r.height/UK;cv.width=r.width*DPR;cv.height=r.height*DPR;cx.setTransform(DPR*UK,0,0,DPR*UK,0,0);dirty=true;
 }
 function setBarWidth(v){const pr=Math.max(1,(window.devicePixelRatio||1)*UK);S.barW=Math.max(1.5,Math.min(140,Math.round(v*pr)/pr))}
-function xOf(i){if(tvChartReady){const q=tvChart.timeScale().logicalToCoordinate(i);if(q!==null)return q}return plotW-(S.right-i)*S.barW}
-function iOfX(x){if(tvChartReady){const q=tvChart.timeScale().coordinateToLogical(x);if(q!==null)return q}return S.right-(plotW-x)/S.barW}
-function yOf(p){if(tvChartReady){const q=tvCandleSeries.priceToCoordinate(p);if(q!==null)return q}return mainH*0.04+(yMax-p)/(yMax-yMin)*mainH*0.92}
-function pOfY(y){if(tvChartReady){const q=tvCandleSeries.coordinateToPrice(y);if(q!==null)return q}return yMax-(y-mainH*0.04)/(mainH*0.92)*(yMax-yMin)}
+function xOf(i){return plotW-(S.right-i)*S.barW}
+function iOfX(x){return S.right-(plotW-x)/S.barW}
+function yOf(p){return mainH*0.04+(yMax-p)/(yMax-yMin)*mainH*0.92}
+function pOfY(y){return yMax-(y-mainH*0.04)/(mainH*0.92)*(yMax-yMin)}
 function hasSub2(){return S.objs.some(o=>o.k==='sub')}
 function layout(){
   plotW=W-axisW;
@@ -1029,9 +1005,9 @@ function heatCol(x,a){ // x 0..1
   return`rgba(${r|0},${g|0},${b|0},${a})`;
 }
 function draw(){
-  layout();syncTVChart();layout();
+  layout();
   const B=S.bars;
-  cx.clearRect(0,0,W,H);
+  cx.clearRect(0,0,W,H);cx.fillStyle='#131722';cx.fillRect(0,0,W,H);
   // grid + price axis
   const ps=niceStep((yMax-yMin)/(mainH/60));
   cx.font='13px sans-serif';cx.textBaseline='middle';
@@ -1151,7 +1127,6 @@ function drawProfile(){
 }
 function drawSeries(){
   const B=S.bars,bw=S.barW,pr=DPR*UK;
-  if(S.ct==='candle'&&tvChartReady)return;
   if(S.ct==='line'){cx.beginPath();cx.strokeStyle='#2962ff';cx.lineWidth=1.6;let st=false;
     for(let i=i0;i<=i1;i++){const x=xOf(i),y=yOf(B[i].c);if(!st){cx.moveTo(x,y);st=true}else cx.lineTo(x,y)}cx.stroke();return}
   for(let i=i0;i<=i1;i++){
