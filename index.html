@@ -606,18 +606,15 @@ function fillTo(t,p){
   const B=S.bars,ms=tfMs();
   if(!B.length){B.push(newBar(bucketT(t,ms),p));return}
   let last=B[B.length-1];
-  const curBucket=bucketT(t,ms);
-  if(last.t===curBucket)return; // نفس الشمعة، لا شيء يُضاف
-  // شمعة واحدة جديدة فقط للبكيت الحالي
-  const nb=newBar(curBucket,last.c);B.push(nb);if(B.length>6000)B.shift();
+  while(last.t+ms<=t){const nb=newBar(last.t+ms,last.c);B.push(nb);last=nb;if(B.length>6000)B.shift()}
 }
 function addTrade(t,p,sz,buy){
   {const B0=S.bars;if(B0.length&&t<B0[B0.length-1].t)return;
    if(B0.length&&!S.demo){const lc=B0[B0.length-1].c;if(Math.abs(p-lc)/lc>0.01)return;if(bkPx&&Date.now()-lastHL<20000&&Math.abs(p-(bkPx+offs))/p>0.004&&Date.now()-lastBk<10000)return}}
   const lvl=p;if(sz>0&&midHL&&!S.demo&&Date.now()-lastBook<2500)p=midHL; // الشمعة تُبنى من منتصف الدفتر (مثل MT5) لا من سعر الصفقة المتذبذب بين العرض والطلب
-  const n0=S.bars.length,wasEnd=S.right>=n0-1;
+  const n0=S.bars.length,wasEnd=S.right>=n0-1+2;
   fillTo(t,p);
-  if(wasEnd)goLast();
+  if(wasEnd&&S.bars.length>n0)S.right+=S.bars.length-n0;
   const b=S.bars[S.bars.length-1];
   if(b.v===0&&b.o===b.c&&b.h===b.l){b.o=b.h=b.l=b.c=p}
   b.c=p;if(p>b.h)b.h=p;if(p<b.l)b.l=p;lastTick=Date.now();
@@ -664,7 +661,12 @@ async function altExtra(iv,x,m){
 }
 async function altKlines(iv,pages){
   const x=xsrc(),m=new Map();
-  try{const bar={'1m':'1m','3m':'3m','5m':'5m','15m':'15m','30m':'30m','1h':'1H','2h':'2H','4h':'4H','12h':'12H','1d':'1D','3d':'3D','1w':'1W','1M':'1M'}[iv];
+  try{const by={'1m':'1','3m':'3','5m':'5','15m':'15','30m':'30','1h':'60','2h':'120','4h':'240','12h':'720','1d':'D'}[iv];
+    if(by){let end='';for(let pg=0;pg<(pages||1);pg++){
+      const r=await fetch('https://api.bybit.com/v5/market/kline?category=linear&symbol=XAUUSDT&interval='+by+'&limit=1000'+(end?'&end='+end:''));const j=await r.json();
+      const L=j&&j.result&&j.result.list;if(!(Array.isArray(L)&&L.length))break;
+      for(const k of L)m.set(+k[0],[+k[1],+k[2],+k[3],+k[4],+k[5],null]);S.altSrc='Bybit';end=+L[L.length-1][0]-1}}}catch(e){}
+  if(!m.size)try{const bar={'1m':'1m','3m':'3m','5m':'5m','15m':'15m','30m':'30m','1h':'1H','2h':'2H','4h':'4H','12h':'12H','1d':'1D','3d':'3D','1w':'1W','1M':'1M'}[iv];
     if(bar){let after='';for(let pg=0;pg<(pages||1);pg++){
       const r=await fetch('https://www.okx.com/api/v5/market/candles?instId='+x.ok+'&bar='+bar+'&limit=300'+(after?'&after='+after:''));const j=await r.json();
       if(!(j&&Array.isArray(j.data)&&j.data.length))break;
@@ -681,9 +683,50 @@ async function altAgg(iv,bsec,ms,pages){
   for(const t of ks){const k=m.get(t),bt=bucketT(t,ms);
     if(bt!==ct){ct=bt;cur=[k[0],k[1],k[2],k[3],k[4],null];out.set(bt,cur)}else{if(k[1]>cur[1])cur[1]=k[1];if(k[2]<cur[2])cur[2]=k[2];cur[3]=k[3];cur[4]+=k[4]}}
   return out}
-// loadHistory محذوف — الشموع تُبنى من الصفقات الحية فقط (بدون تاريخ وهمي)
-let lastTick=0,midHL=0,lastBook=0,lastHL=0,hlPx=0,xw=[];
+async function loadHistory(){
+  // الذهب يستخدم Hyperliquid للشموع مع تصحيح السعر من OKX Spot
+  const bs=baseFor(S.tf);if(!bs)return;const iv=bs[1],bsec=bs[0];
+  const tok=S.tok,ms=tfMs();
+  try{
+    const end=Date.now(),start=end-420*S.tf*1000;
+    const r=await fetch('https://api.hyperliquid.xyz/info',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'candleSnapshot',req:{coin:S.sym.coin,interval:iv,startTime:start,endTime:end}})});
+    const j=await r.json();if(tok!==S.tok||!Array.isArray(j))return;
+    let out=[];
+    for(const c of j){const o=+c.o,h=+c.h,l=+c.l,cl=+c.c,v=+c.v;const rg=h-l;const bf=rg>0?(cl-l)/rg:0.5;
+      out.push({t:+c.t,o,h,l,c:cl,v,bv:v*bf,sv:v*(1-bf),lv:{},est:true})}
+    if(bsec!==S.tf)out=aggregate(out,ms);
+    const fl=[];for(const c of out){if(fl.length){let p=fl[fl.length-1];while(p.t+tfMs()<c.t&&fl.length<8000){p=newBar(p.t+tfMs(),p.c);p.est=true;p.flat=true;fl.push(p)}}fl.push(c)}
+    out.length=0;for(const c of fl)out.push(c);
+    try{const km=await altAgg(iv,bsec,ms,3);
+      if(km&&km.size){
+        const df=[];for(const c of out){const k=km.get(c.t);if(k&&!c.flat&&c.v>0)df.push(c.c-k[3])}
+        df.sort((a,b)=>a-b);let off=df.length?df[df.length>>1]:null;
+        if(off===null){const ks=[...km.keys()].sort((a,b)=>a-b);const lk=km.get(ks[ks.length-1]);off=out.length?out[out.length-1].c-lk[3]:0}
+        const rt=[];for(const c of out){const k=km.get(c.t);if(k&&!c.flat&&c.v>0&&k[4]>0)rt.push(c.v/k[4])}rt.sort((a,b)=>a-b);const sc=rt.length?rt[rt.length>>1]:1;
+        let n=0;for(let i=0;i<out.length;i++){const c=out[i];if(c.v>0&&!c.flat)continue;const k=km.get(c.t);if(!k)continue;
+          const o=k[0]+off,h=k[1]+off,l=k[2]+off,cl=k[3]+off,v=k[4]*sc;const rg=h-l,bf=k[5]!=null?k[5]/(v||1):(rg>0?(cl-l)/rg:0.5);
+          out[i]={t:c.t,o,h,l,c:cl,v,bv:v*bf,sv:v*(1-bf),lv:{},est:true};n++}
+        for(let i=0;i<out.length;i++){const c=out[i],k=km.get(c.t);if(!k||c.lv&&Object.keys(c.lv).length)continue;const tol=c.c*0.0008;const kh=k[1]+off+tol,kl=k[2]+off-tol;if(c.h>kh)c.h=kh;if(c.l<kl)c.l=kl;c.o=Math.min(Math.max(c.o,c.l),c.h);c.c=Math.min(Math.max(c.c,c.l),c.h)}
+        S.bnFill=n;S.bnOff=off;S.volSc=sc}}catch(e){S.bnErr=String(e)}
+    for(let i=1;i<out.length;i++){const c=out[i],pc=out[i-1].c;if(!(c.lv&&Object.keys(c.lv).length)){c.o=pc;if(c.h<pc)c.h=pc;if(c.l>pc)c.l=pc;if(c.c>c.h)c.h=c.c;if(c.c<c.l)c.l=c.c}}
+    mergeFlow(out);
+    setTimeout(()=>{if(tok===S.tok&&!S.demo&&$('stxt').textContent.indexOf('OKX')<0&&$('stxt').textContent.indexOf('مباشر')===0)$('stxt').textContent+=' · '+(S.altSrc?S.altSrc+' ✓'+(S.bnFill||0):'مصدر ثانٍ ✗')},400);
+    if(out.length){const live=S.bars.filter(b=>b.t>out[out.length-1].t);S.bars=out.concat(live);S.gotData=true;goLast();dirty=true}
+  }catch(e){}
+}
+let lastTick=0,lastBk=0,midHL=0,lastBook=0,offOK=false,lastHL=0,hlPx=0,bkPx=0,offs=0,xw=[];
+const XS={GOLD:{ok:'XAUT-USDT-SWAP'}};
+function xsrc(){return XS[S.sym.id]||{ok:S.sym.id+'-USDT-SWAP'}}
+function backup(px,sz,buy,src){bkPx=px;lastBk=Date.now();const ref=midHL||hlPx;if(ref&&Date.now()-lastBook<4000){const d=ref-px;offs=offOK?offs*0.97+d*0.03:d;offOK=true}const hlFresh=Date.now()-lastHL<3000;if(S.bars.length&&offOK&&!S.demo){const lc=S.bars[S.bars.length-1].c;if(Math.abs(px+offs-lc)/lc<0.004&&Date.now()-lastHL>600)addTrade(Date.now(),px+offs,0,buy)}if(hlFresh)return;if(S.bars.length){const lc=S.bars[S.bars.length-1].c;if(Math.abs(px+offs-lc)/lc>0.004)return}if(S.demo||!S.bars.length)return;if(!offOK&&!S._oi){offs=S.bars[S.bars.length-1].c-px;S._oi=true}addTrade(Date.now(),px+offs,sz,buy);S.src=src;setStatus('live','مباشر · '+src+' (احتياطي)')}
 function closeX(){for(const w of xw){try{w.onclose=null;w.close()}catch(e){}}xw=[]}
+function openX(tok){closeX();openXone(tok)}
+function openXone(tok){
+  if(tok!==S.tok||S.demo)return;const x=xsrc();let w;
+  try{w=new WebSocket('wss://ws.okx.com:8443/ws/v5/public')}catch(e){return}xw.push(w);
+  w.onopen=()=>{w.send(JSON.stringify({op:'subscribe',args:[{channel:'trades',instId:x.ok}]}));w._p=setInterval(()=>{try{w.send('ping')}catch(e){}},20000)};
+  w.onmessage=e=>{if(e.data==='pong')return;try{const m=JSON.parse(e.data);if(m.data&&m.arg&&m.arg.channel==='trades')for(const t of m.data)backup(+t.px,+t.sz,t.side==='buy','OKX')}catch(_){}};
+  w.onclose=()=>{clearInterval(w._p);if(tok===S.tok&&!S.demo)setTimeout(()=>openXone(tok),4000)};w.onerror=()=>{};
+}
 const r2=(v,d)=>Math.round(v*d)/d;
 function persist(){try{
   const sn=S.snaps.filter((_,i)=>i%3===0).slice(-1200).map(s=>[s.t,s.bids.map(l=>[l[0],r2(l[1],100)]),s.asks.map(l=>[l[0],r2(l[1],100)])]);
@@ -702,46 +745,71 @@ function mergeFlow(out){try{
  }catch(e){}}
 setInterval(()=>{if(!S.demo&&S.bars.length)persist()},15000);
 addEventListener('pagehide',()=>{if(!S.demo&&S.bars.length)persist()});
+/* ---- Twelve Data API ---- */
+/* ---- ساعات سوق الذهب الفوري ---- */
+function isGoldMarketOpen(){
+  const d=new Date(),day=d.getUTCDay(),h=d.getUTCHours();
+  if(day===6)return false;
+  if(day===0&&h<22)return false;
+  return true;
+}
+/* ---- Gold Spot: Hyperliquid شموع + OKX Spot سعر فوري ---- */
+let goldPollT=null;
+function stopGoldSpot(){clearTimeout(goldPollT);goldPollT=null}
+// نستخدم OKX Spot (XAUUSDT) عبر WS الموجود أصلاً كـ backup
+// لكن الشموع من Hyperliquid XAUT تبقى — نضيف offset بسيط لتصحيح الفرق
+async function fetchGoldSpotOffset(){
+  // نجلب سعر OKX Spot XAUUSDT ونقارنه بآخر شمعة لحساب الفرق
+  try{
+    const r=await fetch('https://www.okx.com/api/v5/market/ticker?instId=XAUUSDT',{signal:AbortSignal.timeout(5000)});
+    const j=await r.json();
+    const spotPx=+(j?.data?.[0]?.last);
+    if(!spotPx||spotPx<100)return;
+    // آخر سعر Hyperliquid
+    const hlLast=S.bars.length?S.bars[S.bars.length-1].c:0;
+    if(!hlLast)return;
+    // الفرق بين Spot و Futures
+    const diff=spotPx-hlLast;
+    // نضبط فقط إذا الفرق معقول (أقل من 2%)
+    if(Math.abs(diff/spotPx)<0.02){
+      offs=diff;offOK=true;
+      addTrade(Date.now(),spotPx,0,true);
+      setStatus('live','مباشر · XAU/USD Spot (OKX)');
+    }
+  }catch(e){}
+}
+function startGoldSpotPolling(tok){
+  if(tok!==S.tok||S.demo)return;
+  fetchGoldSpotOffset();
+  goldPollT=setTimeout(()=>startGoldSpotPolling(tok),8000);
+}
 let ws=null,gotTimer=null,pingT=null,lastMsg=Date.now();
 setInterval(()=>{if(!S.demo&&ws&&Date.now()-lastMsg>20000){lastMsg=Date.now();connect()}},5000);
+setInterval(()=>{if(!S.demo&&S.bars.length){const n0=S.bars.length,wasEnd=S.right>=n0-1+2;fillTo(Date.now(),S.bars[n0-1].c);if(wasEnd&&S.bars.length>n0)S.right+=S.bars.length-n0;dirty=true}},1000);
 function setStatus(k,t){$('dot').className=k;$('stxt').textContent=t}
 function connect(){
   const tok=S.tok;
   if(ws){try{ws.onclose=null;ws.close()}catch(e){}ws=null}
-  clearTimeout(gotTimer);closeX();
-  if(S.demo){setStatus('demo','وضع تجريبي (بيانات وهمية)');return}
+  clearTimeout(gotTimer);stopGoldSpot();goldPollT=null;
+  if(S.demo){closeX();setStatus('demo','وضع تجريبي (بيانات وهمية)');return}
+  // للذهب: نستخدم Hyperliquid للشموع + OKX Spot لتصحيح السعر
+  if(S.sym.id==='GOLD'){startGoldSpotPolling(tok)}
   hlPx=0;lastHL=0;offs=0;offOK=false;midHL=0;S._oi=false;setStatus('','يتصل...');openX(tok);
   try{ws=new WebSocket('wss://api.hyperliquid.xyz/ws')}catch(e){startDemo(true);return}
   ws.onopen=()=>{
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'trades',coin:S.sym.coin}}));
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'l2Book',coin:S.sym.coin}}));
-    setStatus('live','مباشر · Hyperliquid');lastMsg=Date.now();
+    setStatus('live','مباشر · Hyperliquid v35');lastMsg=Date.now();
     clearInterval(pingT);pingT=setInterval(()=>{try{ws.send(JSON.stringify({method:'ping'}))}catch(e){}},25000);
     gotTimer=setTimeout(()=>{if(tok===S.tok&&!S.gotData)startDemo(true)},9000);
   };
   ws.onmessage=e=>{
     lastMsg=Date.now();let m;try{m=JSON.parse(e.data)}catch(x){return}
-    if(m.channel==='trades'){for(const t of m.data){if(t.coin===S.sym.coin){lastHL=Date.now();hlPx=+t.px;addTrade(+t.time,+t.px,+t.sz,t.side==='B')}else{const o=SYMS.find(x=>x.coin===t.coin);if(o)S.last[o.id]=+t.px}}}
+    if(m.channel==='trades'){for(const t of m.data){if(t.coin===S.sym.coin){lastHL=Date.now();hlPx=+t.px;}if(t.coin===S.sym.coin)addTrade(+t.time,+t.px,+t.sz,t.side==='B');else{const o=SYMS.find(x=>x.coin===t.coin);if(o)S.last[o.id]=+t.px}}}
     else if(m.channel==='l2Book'){const L=m.data.levels;if(L[0][0]&&L[1][0]){midHL=(+L[0][0].px+ +L[1][0].px)/2;lastBook=Date.now();if(!S.demo&&S.bars.length&&midHL!==S._lm){S._lm=midHL;addTrade(Date.now(),midHL,0,true)}}pushBook(L[0].map(x=>[+x.px,+x.sz]),L[1].map(x=>[+x.px,+x.sz]))}
   };
   ws.onclose=()=>{if(tok===S.tok&&!S.demo){setStatus('err','انقطع الاتصال، يعيد...');setTimeout(()=>{if(tok===S.tok)connect()},2500)}};
   ws.onerror=()=>{};
-  // OKX XAU/USDT-SWAP — مصدر إضافي فوري
-  if(S.sym.id==='GOLD'){
-    let wok;try{wok=new WebSocket('wss://ws.okx.com:8443/ws/v5/public')}catch(e){wok=null}
-    if(wok){xw.push(wok);
-      wok.onopen=()=>{wok.send(JSON.stringify({op:'subscribe',args:[{channel:'trades',instId:'XAUT-USDT-SWAP'}]}));wok._p=setInterval(()=>{try{wok.send('ping')}catch(e){}},20000)};
-      wok.onmessage=e2=>{if(e2.data==='pong'||tok!==S.tok)return;let m2;try{m2=JSON.parse(e2.data)}catch(x){return}
-        if(m2.data&&m2.arg&&m2.arg.channel==='trades')for(const t of m2.data){const p=+t.px;if(!S.bars.length)return;const lc=S.bars[S.bars.length-1].c;if(Math.abs(p-lc)/lc<0.005)addTrade(Date.now(),p,+t.sz,t.side==='buy')}};
-      wok.onclose=()=>{clearInterval(wok._p)};wok.onerror=()=>{}}
-    // Bybit XAU/USDT
-    let wby;try{wby=new WebSocket('wss://stream.bybit.com/v5/public/linear')}catch(e){wby=null}
-    if(wby){xw.push(wby);
-      wby.onopen=()=>{wby.send(JSON.stringify({op:'subscribe',args:['publicTrade.XAUUSDT']}))};
-      wby.onmessage=e2=>{if(tok!==S.tok)return;let m2;try{m2=JSON.parse(e2.data)}catch(x){return}
-        if(m2.topic&&m2.data)m2.data.forEach(d=>{if(!S.bars.length)return;const p=+d.p,lc=S.bars[S.bars.length-1].c;if(Math.abs(p-lc)/lc<0.005)addTrade(Date.now(),p,+d.v,d.S==='Buy')})};
-      wby.onclose=()=>{};wby.onerror=()=>{}}
-  }
 }
 
 /* ---- وضع تجريبي ---- */
@@ -796,17 +864,10 @@ function stopDemo(){clearInterval(demoT);clearInterval(demoB);demoT=demoB=null}
 function reset(){
   S.tok++;stopDemo();S.bars=[];S.snaps=[];if(!S.demoPref)restore();S.big=[];S.gotData=false;S.sizeEma=0;S.yZoom=1;S.yOff=0;
   S.demo=!!S.demoPref;
-  if(S.demo){startDemo(false)}else{connect()}
+  if(S.demo){startDemo(false)}else{connect();loadHistory()}
   goLast();dirty=true;
 }
-function goLast(){
-  const B=S.bars;
-  if(!B.length){S.right=6;return;}
-  // آخر شمعة بيانات حقيقية (بحجم أو ليست flat)
-  let last=B.length-1;
-  for(let i=B.length-1;i>=0;i--){if(B[i].v>0||!B[i].flat){last=i;break;}}
-  S.right=last+6;
-}
+function goLast(){S.right=S.bars.length-1+6}
 
 /* ================= مشغّل المؤشرات ================= */
 let runErr={};
