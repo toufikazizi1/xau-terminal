@@ -977,6 +977,7 @@ function resize(){
   fitScale();DPR=window.devicePixelRatio||1;const r=cv.getBoundingClientRect();
   W=r.width/UK;H=r.height/UK;cv.width=r.width*DPR;cv.height=r.height*DPR;cx.setTransform(DPR*UK,0,0,DPR*UK,0,0);dirty=true;
 }
+function setBarWidth(v){const pr=Math.max(1,(window.devicePixelRatio||1)*UK);S.barW=Math.max(1.5,Math.min(140,Math.round(v*pr)/pr))}
 function xOf(i){return plotW-(S.right-i)*S.barW}
 function iOfX(x){return S.right-(plotW-x)/S.barW}
 function yOf(p){return mainH*0.04+(yMax-p)/(yMax-yMin)*mainH*0.92}
@@ -1444,7 +1445,7 @@ cv.addEventListener('pointerdown',e=>{
 cv.addEventListener('pointermove',e=>{
   const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)/UK,y=(e.clientY-r.top)/UK;
   if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,{x,y});
-  if(pinch&&ptrs.size===2){const a=[...ptrs.values()];const d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);S.barW=Math.max(1.5,Math.min(140,pinch.bw*d/pinch.d));moved=99;dirty=true;return}
+  if(pinch&&ptrs.size===2){const a=[...ptrs.values()];const d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);setBarWidth(pinch.bw*d/pinch.d);moved=99;dirty=true;return}
   if(S.dragIdx>=0&&S.bars.length){
     const d=S.drawings[S.dragIdx];if(d){
       const ms=tfMs(),t0=S.bars[0].t;
@@ -1482,7 +1483,7 @@ cv.addEventListener('wheel',e=>{
   e.preventDefault();const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)/UK;
   const iAt=iOfX(x);
   if(x>plotW){S.yZoom=Math.max(0.15,Math.min(8,S.yZoom*(e.deltaY>0?1.1:0.9)))}
-  else{S.barW=Math.max(1.5,Math.min(140,S.barW*(e.deltaY>0?0.9:1.1)));S.right=iAt+(plotW-x)/S.barW}
+  else{setBarWidth(S.barW*(e.deltaY>0?0.9:1.1));S.right=iAt+(plotW-x)/S.barW}
   dirty=true;
 },{passive:false});
 function hitDrawing(x,y){
@@ -1654,7 +1655,7 @@ function sheetSym(){openSheet('الرمز',b=>{
   inp.oninput=fill;fill();
 })}
 function sheetType(){openSheet('نوع الرسم البياني',b=>{
-  for(const k of['candle','bar','line','fp'])li(b,'<span class="g">'+CTN[k]+'</span>',()=>{S.ct=k;if(k==='fp'&&S.barW<70){S.barW=80}save();dirty=true;closeSheet();if(k==='fp')toast('Footprint: كبّر الزوم لرؤية الأرقام')},S.ct===k)})}
+  for(const k of['candle','bar','line','fp'])li(b,'<span class="g">'+CTN[k]+'</span>',()=>{S.ct=k;if(k==='fp'&&S.barW<70){setBarWidth(80)}save();dirty=true;closeSheet();if(k==='fp')toast('Footprint: كبّر الزوم لرؤية الأرقام')},S.ct===k)})}
 function sheetDraw(){openSheet('أدوات الرسم',b=>{
   sec(b,'الأشكال الهندسية والقياس');
   const g=grid(b);
@@ -1738,7 +1739,7 @@ function sheetMore(){openSheet('إعدادات الشارت',b=>{
   tile(g,'candles','نوع الرسم: '+CTN[S.ct],()=>{closeSheet();sheetType()});
   tile(g,'info',S.demoPref?'إيقاف الوضع التجريبي':'تشغيل الوضع التجريبي',()=>{S.demoPref=!S.demoPref;closeSheet();reset()});
   tile(g,'plus','ملء الشاشة',()=>{closeSheet();const d=document.documentElement;if(!document.fullscreenElement)(d.requestFullscreen||d.webkitRequestFullscreen||function(){}).call(d);else document.exitFullscreen()});
-  tile(g,'ind','آخر شمعة + إعادة الزوم',()=>{closeSheet();S.yZoom=1;S.yOff=0;S.barW=10;goLast();dirty=true});
+  tile(g,'ind','آخر شمعة + إعادة الزوم',()=>{closeSheet();S.yZoom=1;S.yOff=0;setBarWidth(10);goLast();dirty=true});
 })}
 function sheetAlerts(){openSheet('التنبيهات',b=>{
   const inp=document.createElement('input');inp.type='number';inp.step='any';inp.value=S.bars.length?S.bars[S.bars.length-1].c.toFixed(S.sym.dec):'';inp.placeholder='السعر';b.appendChild(inp);
@@ -1930,9 +1931,9 @@ function buildUI(){
   $('tbMore').onclick=sheetMore;$('tbMenu').onclick=sheetMenu;$('tbInd').onclick=sheetInd;$('tbDraw').onclick=sheetDraw;
   $('tfChip').onclick=sheetTF;$('symChip2').onclick=sheetSym;$('symChip').onclick=sheetSym;
   // أزرار الزووم
-  $('zIn').onclick=()=>{const cx=plotW/2;const iAt=iOfX(cx);S.barW=Math.min(140,S.barW*1.25);S.right=iAt+(plotW-cx)/S.barW;dirty=true};
-  $('zOut').onclick=()=>{const cx=plotW/2;const iAt=iOfX(cx);S.barW=Math.max(1.5,S.barW*0.8);S.right=iAt+(plotW-cx)/S.barW;dirty=true};
-  $('zReset').onclick=()=>{S.barW=9;S.yZoom=1;S.yOff=0;goLast();dirty=true};
+  $('zIn').onclick=()=>{const cx=plotW/2;const iAt=iOfX(cx);setBarWidth(S.barW*1.25);S.right=iAt+(plotW-cx)/S.barW;dirty=true};
+  $('zOut').onclick=()=>{const cx=plotW/2;const iAt=iOfX(cx);setBarWidth(S.barW*0.8);S.right=iAt+(plotW-cx)/S.barW;dirty=true};
+  $('zReset').onclick=()=>{setBarWidth(9);S.yZoom=1;S.yOff=0;goLast();dirty=true};
   const nb=document.querySelectorAll('#nav button');
   const nv=[['list','قائمة المراقبة'],['candles','رسوم بيانية'],['ind','المؤشرات'],['burger','القائمة']];
   nb.forEach((b,i)=>{b.innerHTML=svg(nv[i][0])+'<span>'+nv[i][1]+'</span>';b.onclick=()=>showView(b.dataset.v)});
