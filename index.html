@@ -783,7 +783,7 @@ function startGoldSpotPolling(tok){
 }
 let ws=null,gotTimer=null,pingT=null,lastMsg=Date.now();
 setInterval(()=>{if(!S.demo&&ws&&Date.now()-lastMsg>20000){lastMsg=Date.now();connect()}},5000);
-setInterval(()=>{if(!S.demo&&S.bars.length){const n0=S.bars.length,wasEnd=S.right>=n0-1+2;fillTo(Date.now(),S.bars[n0-1].c);if(wasEnd&&S.bars.length>n0)goLast();dirty=true}},1000);
+// لا setInterval يضيف شموع — الشموع تُبنى فقط من الصفقات الحية
 function setStatus(k,t){$('dot').className=k;$('stxt').textContent=t}
 function connect(){
   const tok=S.tok;
@@ -797,17 +797,27 @@ function connect(){
   ws.onopen=()=>{
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'trades',coin:S.sym.coin}}));
     ws.send(JSON.stringify({method:'subscribe',subscription:{type:'l2Book',coin:S.sym.coin}}));
-    setStatus('live','مباشر · Hyperliquid v35');lastMsg=Date.now();
+    setStatus('live','مباشر · Hyperliquid');lastMsg=Date.now();
     clearInterval(pingT);pingT=setInterval(()=>{try{ws.send(JSON.stringify({method:'ping'}))}catch(e){}},25000);
     gotTimer=setTimeout(()=>{if(tok===S.tok&&!S.gotData)startDemo(true)},9000);
   };
   ws.onmessage=e=>{
     lastMsg=Date.now();let m;try{m=JSON.parse(e.data)}catch(x){return}
-    if(m.channel==='trades'){for(const t of m.data){if(t.coin===S.sym.coin){lastHL=Date.now();hlPx=+t.px;}if(t.coin===S.sym.coin)addTrade(+t.time,+t.px,+t.sz,t.side==='B');else{const o=SYMS.find(x=>x.coin===t.coin);if(o)S.last[o.id]=+t.px}}}
+    if(m.channel==='trades'){for(const t of m.data){if(t.coin===S.sym.coin){lastHL=Date.now();hlPx=+t.px;addTrade(+t.time,+t.px,+t.sz,t.side==='B')}else{const o=SYMS.find(x=>x.coin===t.coin);if(o)S.last[o.id]=+t.px}}}
     else if(m.channel==='l2Book'){const L=m.data.levels;if(L[0][0]&&L[1][0]){midHL=(+L[0][0].px+ +L[1][0].px)/2;lastBook=Date.now();if(!S.demo&&S.bars.length&&midHL!==S._lm){S._lm=midHL;addTrade(Date.now(),midHL,0,true)}}pushBook(L[0].map(x=>[+x.px,+x.sz]),L[1].map(x=>[+x.px,+x.sz]))}
   };
   ws.onclose=()=>{if(tok===S.tok&&!S.demo){setStatus('err','انقطع الاتصال، يعيد...');setTimeout(()=>{if(tok===S.tok)connect()},2500)}};
   ws.onerror=()=>{};
+  // Binance XAU/USDT
+  if(S.sym.id==='GOLD'){
+    let wbn;try{wbn=new WebSocket('wss://fstream.binance.com/market/stream?streams=xauusdt@aggTrade')}catch(e){wbn=null}
+    if(wbn){xw.push(wbn);wbn.onmessage=e2=>{if(tok!==S.tok)return;let m2;try{m2=JSON.parse(e2.data)}catch(x){return}
+      const d=m2.data;if(d&&d.p)backup(+d.p,+d.q,!d.m,'Binance')};wbn.onclose=()=>{};wbn.onerror=()=>{}}
+    let wby;try{wby=new WebSocket('wss://stream.bybit.com/v5/public/linear')}catch(e){wby=null}
+    if(wby){xw.push(wby);wby.onopen=()=>{wby.send(JSON.stringify({op:'subscribe',args:['publicTrade.XAUUSDT']}))};
+      wby.onmessage=e2=>{if(tok!==S.tok)return;let m2;try{m2=JSON.parse(e2.data)}catch(x){return}
+        if(m2.topic&&m2.data)m2.data.forEach(d=>backup(+d.p,+d.v,d.S==='Buy','Bybit'))};wby.onclose=()=>{};wby.onerror=()=>{}}
+  }
 }
 
 /* ---- وضع تجريبي ---- */
