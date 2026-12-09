@@ -1134,19 +1134,20 @@ function drawSeries(){
     if(S.ct==='fp'&&bw>=46){drawFP(b,x,i);continue}
     cx.strokeStyle=col;cx.fillStyle=col;cx.lineWidth=1;
     if(S.ct==='bar'){const arm=Math.max(1,Math.min(bw*0.32,6));cx.beginPath();cx.moveTo(x,yOf(b.h));cx.lineTo(x,yOf(b.l));cx.moveTo(x-arm,yOf(b.o));cx.lineTo(x,yOf(b.o));cx.moveTo(x,yOf(b.c));cx.lineTo(x+arm,yOf(b.c));cx.stroke();continue}
-    // كل شمعة لها مركز ثابت وفاصل موحد، والذيل يرسم كخط مستقل عن الجسم.
+    // ارسم الفتيلة كاملة أولاً من High إلى Low، ثم ضع الجسم فوقها كما في MT5.
     const xd=Math.round(x*pr);
     const yh=Math.round(yOf(b.h)*pr),yl=Math.round(yOf(b.l)*pr);
     const yo=Math.round(yOf(b.o)*pr),yc=Math.round(yOf(b.c)*pr);
+    const wickTop=Math.min(yh,yl),wickBottom=Math.max(yh,yl);
     const bodyTop=Math.min(yo,yc),bodyBottom=Math.max(yo,yc);
     const maxBody=Math.max(1,Math.floor(Math.max(1,bw-1)*pr));
-    const bodyW=Math.max(1,Math.min(maxBody,Math.round(bw*0.72*pr)));
+    const bodyW=Math.max(1,Math.min(maxBody,Math.round(bw*0.70*pr)));
     cx.save();cx.setTransform(1,0,0,1,0,0);
-    // الذيل العلوي والسفلي يظهران حتى عندما يكون جسم الشمعة صغيراً.
-    cx.fillRect(xd,yh,1,Math.max(1,bodyTop-yh));
-    cx.fillRect(xd,Math.max(bodyBottom,yh),1,Math.max(1,yl-Math.max(bodyBottom,yh)));
+    // فتيلة واحدة متصلة من أعلى High إلى أسفل Low؛ الجسم يغطي الجزء الواقع داخله.
+    cx.fillStyle=col;
+    cx.fillRect(xd,wickTop,1,Math.max(1,wickBottom-wickTop+1));
     if(bodyBottom===bodyTop){
-      // شمعة دوجي: خط أفقي واضح بدلاً من مستطيل مصطنع.
+      // Doji: جسم أفقي رفيع مع بقاء الفتيلة ظاهرة فوقه وتحته.
       cx.fillRect(xd-Math.floor(bodyW/2),bodyTop,bodyW,1);
     }else{
       cx.fillRect(xd-Math.floor(bodyW/2),bodyTop,bodyW,Math.max(1,bodyBottom-bodyTop));
