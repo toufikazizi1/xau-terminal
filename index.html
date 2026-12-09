@@ -577,12 +577,15 @@ if(inSqueeze&&n-sqStart>=3){
   ctx.table([['⏳ الضغط الحالي','جارٍ'],['أعلى النطاق',sqHigh.toFixed(2)],['أدنى النطاق',sqLow.toFixed(2)],['الفرق',(sqHigh-sqLow).toFixed(2)]]);
 }
 `},
-{id:'smart_confluence',name:'التقاء ذكي 🎯 (5 شروط)',builtin:true,on:false,params:{look:20,min:3,vol_mult:1.5,show:40},code:`
+{id:'smart_confluence',name:'التقاء ذكي 🎯 (5 شروط)',builtin:true,on:false,params:{look:30,min:3,vol_mult:1.5,show:40,min_range:3,room:6,room_atr:2},code:`
 const n=bars.length;
 const LK=Math.max(5,+(params.look)||20);
 const MIN=Math.max(1,Math.min(5,+(params.min)||3));
 const VM=+(params.vol_mult)||1.5;
 const SH=Math.max(5,+(params.show)||40);
+const MINR=+(params.min_range)||3;
+const ROOM=+(params.room)||6;
+const RATR=+(params.room_atr)||2;
 const atr=ta.atr(bars,14);
 const vma=ta.sma(bars.map(b=>b.v),20);
 const sigs=[];
@@ -590,6 +593,7 @@ let lastDir=0,lastI=-99;
 for(let i=LK+3;i<n;i++){
   const b=bars[i];if(b.flat||!(b.h>b.l))continue;
   const rg=b.h-b.l,a=atr[i]||rg;
+  if(rg<MINR||rg<1.0*a)continue; // شمعة صغيرة = تذبذب، تجاهل
   let pl=Infinity,ph=-Infinity;
   for(let k=i-LK;k<i;k++){if(bars[k].l<pl)pl=bars[k].l;if(bars[k].h>ph)ph=bars[k].h}
   const upW=b.h-Math.max(b.o,b.c),dnW=Math.min(b.o,b.c)-b.l;
@@ -635,18 +639,21 @@ for(let i=LK+3;i<n;i++){
   }
   if(fB)bu.push('FVG');if(fS)be.push('FVG');
   let dir=0,ls=null;
-  if(bu.length>=MIN&&bu.length>be.length){dir=1;ls=bu}
-  else if(be.length>=MIN&&be.length>bu.length){dir=-1;ls=be}
-  if(dir&&!(dir===lastDir&&i-lastI<=2)){sigs.push({i,dir,ls});lastDir=dir;lastI=i}
+  const needRoomB=Math.max(ROOM,RATR*a),roomB=ph-b.c,roomS=b.c-pl;
+  // لازم سحب سيولة + مساحة كافية للوصول للقمة/القاع السابق (صفقة طويلة)
+  if(bu.length>=MIN&&bu.length>be.length&&bu.indexOf('سحب')>=0&&roomB>=needRoomB){dir=1;ls=bu}
+  else if(be.length>=MIN&&be.length>bu.length&&be.indexOf('سحب')>=0&&roomS>=needRoomB){dir=-1;ls=be}
+  if(dir&&!(dir===lastDir&&i-lastI<=2)){sigs.push({i,dir,ls,tgt:dir>0?ph:pl,room:dir>0?roomB:roomS});lastDir=dir;lastI=i}
 }
 for(const s of sigs.slice(-SH)){
   const b=bars[s.i],bull=s.dir>0,col=bull?'#00e676':'#ff1744';
   const txt=(bull?'🟢 شراء ':'🔴 بيع ')+s.ls.length+'/5 · '+s.ls.join('+');
   ctx.label(s.i,bull?b.l:b.h,txt,col,bull?'down':'up');
+  ctx.line(s.i,s.tgt,Math.min(n-1,s.i+25),s.tgt,col,true);
 }
 const lastS=sigs[sigs.length-1];
 if(lastS){const b=bars[lastS.i];
-  ctx.table([['🎯 آخر إشارة',lastS.dir>0?'شراء':'بيع'],['القوة',lastS.ls.length+'/5'],['الشروط',lastS.ls.join(' + ')],['السعر',b.c.toFixed(2)],['قبل',(n-1-lastS.i)+' شمعة']]);
+  ctx.table([['🎯 آخر إشارة',lastS.dir>0?'شراء':'بيع'],['القوة',lastS.ls.length+'/5'],['الشروط',lastS.ls.join(' + ')],['السعر',b.c.toFixed(2)],['الهدف',lastS.tgt.toFixed(2)],['المسافة','$'+lastS.room.toFixed(1)],['قبل',(n-1-lastS.i)+' شمعة']]);
 }
 `}
 ];
