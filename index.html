@@ -740,12 +740,7 @@ async function altExtra(iv,x,m){
 }
 async function altKlines(iv,pages){
   const x=xsrc(),m=new Map();
-  try{const by={'1m':'1','3m':'3','5m':'5','15m':'15','30m':'30','1h':'60','2h':'120','4h':'240','12h':'720','1d':'D'}[iv];
-    if(by){let end='';for(let pg=0;pg<(pages||1);pg++){
-      const r=await fetch('https://api.bybit.com/v5/market/kline?category=linear&symbol=XAUUSDT&interval='+by+'&limit=1000'+(end?'&end='+end:''));const j=await r.json();
-      const L=j&&j.result&&j.result.list;if(!(Array.isArray(L)&&L.length))break;
-      for(const k of L)m.set(+k[0],[+k[1],+k[2],+k[3],+k[4],+k[5],null]);S.altSrc='Bybit';end=+L[L.length-1][0]-1}}}catch(e){}
-  if(!m.size)try{const bar={'1m':'1m','3m':'3m','5m':'5m','15m':'15m','30m':'30m','1h':'1H','2h':'2H','4h':'4H','12h':'12H','1d':'1D','3d':'3D','1w':'1W','1M':'1M'}[iv];
+  try{const bar={'1m':'1m','3m':'3m','5m':'5m','15m':'15m','30m':'30m','1h':'1H','2h':'2H','4h':'4H','12h':'12H','1d':'1D','3d':'3D','1w':'1W','1M':'1M'}[iv];
     if(bar){let after='';for(let pg=0;pg<(pages||1);pg++){
       const r=await fetch('https://www.okx.com/api/v5/market/candles?instId='+x.ok+'&bar='+bar+'&limit=300'+(after?'&after='+after:''));const j=await r.json();
       if(!(j&&Array.isArray(j.data)&&j.data.length))break;
