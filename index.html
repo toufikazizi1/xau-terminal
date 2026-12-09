@@ -785,7 +785,7 @@ async function loadHistory(){
     for(let i=1;i<out.length;i++){const c=out[i],pc=out[i-1].c;if(!(c.lv&&Object.keys(c.lv).length)){c.o=pc;if(c.h<pc)c.h=pc;if(c.l>pc)c.l=pc;if(c.c>c.h)c.h=c.c;if(c.c<c.l)c.l=c.c}}
     mergeFlow(out);
     setTimeout(()=>{if(tok===S.tok&&!S.demo&&$('stxt').textContent.indexOf('OKX')<0&&$('stxt').textContent.indexOf('مباشر')===0)$('stxt').textContent+=' · '+(S.altSrc?S.altSrc+' ✓'+(S.bnFill||0):'مصدر ثانٍ ✗')},400);
-    if(out.length){const live=S.bars.filter(b=>b.t>out[out.length-1].t);S.bars=out.concat(live);S.gotData=true;goLast();dirty=true}
+    if(out.length){const live=S.bars.filter(b=>b.t>out[out.length-1].t);S.bars=normalizeBars(out.concat(live),ms);S.gotData=true;goLast();dirty=true}
   }catch(e){}
 }
 let lastTick=0,lastBk=0,midHL=0,lastBook=0,offOK=false,lastHL=0,hlPx=0,bkPx=0,offs=0,xw=[];
@@ -1594,7 +1594,36 @@ const BASES=[[2592000,'1M'],[604800,'1w'],[259200,'3d'],[86400,'1d'],[43200,'12h
 function baseFor(tf){for(const b of BASES)if(b[0]<=tf&&tf%b[0]===0)return b;return null}
 const WK0=345600000;
 function bucketT(t,ms){return ms===604800000?Math.floor((t-WK0)/ms)*ms+WK0:Math.floor(t/ms)*ms}
-function aggregate(arr,ms){const out=[];let cur=null;for(const c of arr){const bt=bucketT(c.t,ms);
+// توحيد سلسلة الشموع زمنياً: شمعة واحدة لكل فترة، دون فجوات أو تكرار.
+function normalizeBars(input,ms){
+  if(!input||!input.length)return [];
+  const map=new Map();
+  for(const src of input){
+    if(!src||!Number.isFinite(+src.t)||![src.o,src.h,src.l,src.c].every(Number.isFinite))continue;
+    const t=bucketT(+src.t,ms),b=map.get(t);
+    if(!b){map.set(t,{...src,t,lv:src.lv||{}});continue}
+    b.h=Math.max(b.h,src.h);b.l=Math.min(b.l,src.l);b.c=src.c;
+    b.v=(b.v||0)+(src.v||0);b.bv=(b.bv||0)+(src.bv||0);b.sv=(b.sv||0)+(src.sv||0);
+    if(src.lv)for(const [k,v] of Object.entries(src.lv)){const z=b.lv[k]||(b.lv[k]=[0,0]);z[0]+=v[0]||0;z[1]+=v[1]||0}
+    b.est=b.est&&!!src.est;
+  }
+  const sorted=[...map.values()].sort((a,b)=>a.t-b.t),out=[];
+  for(const b of sorted){
+    const prev=out[out.length-1];
+    if(prev){
+      let t=prev.t+ms,guard=0;
+      while(t<b.t&&guard++<8000){const flat=newBar(t,prev.c);flat.est=true;flat.flat=true;out.push(flat);t+=ms}
+      if(t!==b.t)continue;
+      if(b.t<=prev.t)continue;
+      if(b.o!==prev.c&&!Object.keys(b.lv||{}).length)b.o=prev.c;
+      if(b.h<b.o)b.h=b.o;if(b.h<b.c)b.h=b.c;
+      if(b.l>b.o)b.l=b.o;if(b.l>b.c)b.l=b.c;
+    }
+    out.push(b);
+  }
+  return out.slice(-8000);
+}
+function aggregate(arr,ms){arr=[...arr].sort((a,b)=>a.t-b.t);const out=[];let cur=null;for(const c of arr){const bt=bucketT(c.t,ms);
   if(!cur||cur.t!==bt){cur={t:bt,o:c.o,h:c.h,l:c.l,c:c.c,v:c.v,bv:c.bv,sv:c.sv,lv:{},est:true};out.push(cur)}
   else{if(c.h>cur.h)cur.h=c.h;if(c.l<cur.l)cur.l=c.l;cur.c=c.c;cur.v+=c.v;cur.bv+=c.bv;cur.sv+=c.sv}}return out}
 S.tfs=(()=>{try{const a=JSON.parse(localStorage.getItem('xt_tfs')||'null');if(Array.isArray(a)&&a.length)return a}catch(e){}return[10,30,60,300,900,3600,14400,86400]})();
